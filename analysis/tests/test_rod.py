@@ -169,3 +169,18 @@ def test_crossing_lines_do_not_interpenetrate():
     assert dmin > 0.99 * d
     # 力のつり合い（全反力の和 = 0）
     assert np.allclose(r.reaction[ends].sum(axis=0), 0.0, atol=1e-5)
+
+
+def test_straight_case_through_criteria():
+    """DER で直線引張を解き、extract.json 形式 → 判定 A/B まで通す。破断荷重 ≈ 公称強力。"""
+    from knotlab.criteria import CRITERIA, find_break
+    from knotlab.knots import straight
+    from knotlab.rod.run import solve_case
+
+    ext = solve_case(straight(LINE), LINE, log=lambda *_: None)
+    fr = ext["frames"][-1]
+    assert {"SE1", "SK1", "SK2", "SF1", "SM1", "SM2", "pullU1", "pullRF1", "U"} <= set(fr)
+    assert len(fr["SE1"]) == len(ext["elements"]) == len(fr["U"]) - 1
+    for c in CRITERIA:
+        br = find_break(ext["frames"], LINE, c)
+        assert br.load_n == pytest.approx(LINE.nominal_strength_n, rel=0.01)

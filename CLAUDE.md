@@ -33,15 +33,17 @@
 
 - 済：クリンチと直線引張の形状生成、食い込みチェック、inp 生成、ODB 抽出、判定 A/B、Web 用 JSON、
   Vite＋TS＋Three.js ビューア、CI（pytest → build → Pages）
-- 未確認：`npm install` / `vite build`（前の作業環境にネットワークがなかった）
+- 済（PR #2）：`npm install` / `vite build` 通過、CI を `npm ci` に。ブラウザでビューア表示を確認
+- 済（PR #2）：DER ソルバ `analysis/knotlab/rod/` と検証テスト（`tests/test_rod.py`）。直線引張・片持ち梁・
+  キャプスタン・交差がすべて解析解と一致。軸方向は二直線の**非線形弾性**（除荷で塑性ひずみが残らない）
 - 方針変更：ユーザーが Abaqus を持っていないため、ソルバを自作 DER に切り替えた（PR #1 の後）
 - ナイロンは E 3.0 GPa・破断伸度 32%（2.5 GPa・28% だと σu/E が伸度を超えて弾塑性表が作れないため）
 
 ## 次にやること（優先順）
 
-1. `cd web && npm install && npm run build` を通し、`package-lock.json` をコミットして CI を `npm ci` に戻す
-2. ブラウザでビューアの表示を確認（形状のみのケースで、チューブとアイが正しく出るか）
-3. **DER ソルバ**（`analysis/knotlab/rod/`）を下の設計で作り、検証テストを通す
+1. ~~npm install / build、CI を npm ci に~~（済）
+2. ~~ビューアの表示確認~~（済）
+3. ~~DER ソルバと検証テスト~~（済）
 4. クリンチと直線引張を DER で解き、`extract.json` と同じ形式で出力 → `python -m knotlab result` で取り込む
    （`criteria.py` / `export.py` はそのまま使う）
 5. パロマー → ユニ → 改良クリンチの形状生成（`knots.py` に追加し、`KNOTS` に登録。食い込みテストを必ず通す）

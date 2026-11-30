@@ -15,7 +15,7 @@ analysis/                 解析側（Python）
     curve.py              中心線の補間・再サンプリング・食い込みチェック
     knots.py              ノットの初期形状（いまはクリンチと直線引張）
     abaqus_inp.py         （参考）Abaqus/Explicit 梁モデルの入力ファイル生成
-    rod/                  （予定）自作の離散弾性ロッドソルバ
+    rod/                  自作の離散弾性ロッド（DER）ソルバ（検証テスト済み、ノットへの適用はこれから）
     criteria.py           破断判定 A（表面ひずみ）/ B（張力＋曲げ）
     export.py             Web 用 JSON（geometry / result / index）の書き出し
   abaqus_scripts/
@@ -33,7 +33,7 @@ web/                      表示側（Vite + TypeScript + Three.js）
 
 ```bash
 cd analysis
-pip install numpy pytest
+pip install numpy scipy pytest
 
 # 1. 形状と Abaqus 入力を作る（直線引張の基準モデルも同時に作る）
 python -m knotlab build --knot clinch --material nylon --gou 2 4 8 --eye eye1

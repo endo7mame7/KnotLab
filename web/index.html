@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KnotLab — 釣り糸ノット強度シミュレーター</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="14" r="5"></circle><path d="M14 14c3-6 6 6 9 0"></path><path d="M23 14h3"></path></svg>
+        <strong>KnotLab</strong>
+        <span class="sub">釣り糸ノット強度シミュレーター</span>
+      </div>
+      <nav>
+        <a class="active" href="#">糸同士</a>
+        <span class="soon" title="フェーズ2で追加">仕掛け</span>
+        <span class="soon" title="フェーズ3で追加">ファイト（魚）</span>
+      </nav>
+    </header>
+
+    <div class="layout">
+      <aside class="panel left">
+        <section>
+          <h2>ノット</h2>
+          <div id="knots" class="grid2"></div>
+        </section>
+        <section>
+          <h2>ライン</h2>
+          <div id="materials" class="row"></div>
+        </section>
+        <section>
+          <h2>号数</h2>
+          <div id="gous" class="row"></div>
+        </section>
+        <section>
+          <h2>相手（アイ）</h2>
+          <div id="eyes" class="row"></div>
+        </section>
+      </aside>
+
+      <main class="center">
+        <div class="title-row">
+          <div>
+            <div id="case-title" class="case-title">—</div>
+            <div id="case-sub" class="muted"></div>
+          </div>
+          <div id="fields" class="row"></div>
+        </div>
+        <div class="viewer">
+          <div id="canvas" class="canvas"></div>
+          <div id="badge" class="badge" hidden>形状のみ（解析結果はまだありません）</div>
+          <div class="colorbar">
+            <div id="colorbar" class="bar"></div>
+            <div class="ticks"><span>0</span><span id="field-label">—</span><span>1</span></div>
+          </div>
+          <div class="hint">ドラッグで回転 · スクロールでズーム</div>
+        </div>
+        <div class="timeline">
+          <label for="frame" class="muted">締め込み後 → 引張</label>
+          <input id="frame" type="range" min="0" max="0" value="0" disabled />
+          <span id="frame-label" class="mono">—</span>
+        </div>
+      </main>
+
+      <aside class="panel right">
+        <div class="card">
+          <div class="label">結節強度（直線強度比）</div>
+          <div class="big"><span id="eff" class="mono">—</span><span class="unit">%</span></div>
+          <div id="eff-note" class="muted small"></div>
+        </div>
+        <dl class="facts" id="facts"></dl>
+        <div class="note">
+          解析は Abaqus/Explicit の梁モデル（フェーズ1）。物性・摩擦係数は仮値で、文献値との照合前です。
+        </div>
+      </aside>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

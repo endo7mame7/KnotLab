@@ -8,7 +8,11 @@
 
 エネルギー
   伸び   : Σ L0_j Ψ(ε_j)              ε = |e|/L0 - 1（公称ひずみ）
-  曲げ   : Σ EI |κb_i|² / (L0_{i-1}+L0_i)   κb = 2 e0×e1 / (|e0||e1| + e0·e1)
+  曲げ   : Σ EI |κb_i - c_i|² / (L0_{i-1}+L0_i)   κb = 2 e0×e1 / (|e0||e1| + e0·e1)
+           c_i = rest_scale × κb_i(初期形状)。糸の自然形状は直線（c = 0）。rest_scale は
+           ゆるい初期形状を自然になじませるホモトピー用で、両端を固定したまま 1→0 と下げてから荷重をかける。
+           c をベクトルで持つので c ≠ 0 の間は剛体回転に不変でない（途中経過だけの話で、c = 0 の解は影響を受けない）。
+           大きさだけ（(|κb|-c)²）にすると曲げの向きが自由に回れて悪条件になるため、こちらにしている
   接触   : Σ ½ k (d - dist)²            非隣接エッジ間（中心線距離 < 線径）
   剛体   : Σ ½ k (d/2 - φ(x))²          節点と剛体（トーラス・円柱）の符号付き距離 φ
   摩擦   : Σ μ λ f0(|u_T|)              正則化クーロン（λ・接線面は荷重ステップの始めで固定）
@@ -60,6 +64,19 @@ class Cylinder:
 
 # ---------------------------------------------------------------- 補助
 
+def _cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """(m,3) どうしの外積（np.cross より速い）。"""
+    out = np.empty_like(a)
+    out[:, 0] = a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1]
+    out[:, 1] = a[:, 2] * b[:, 0] - a[:, 0] * b[:, 2]
+    out[:, 2] = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+    return out
+
+
+def _norm(a: np.ndarray) -> np.ndarray:
+    return np.sqrt(np.einsum("ij,ij->i", a, a))
+
+
 def _psd(h: np.ndarray) -> np.ndarray:
     """局所ヘッセ行列（m,k,k）の負の固有値を 0 に切って半正定値にする。"""
     w, v = np.linalg.eigh(h)
@@ -69,8 +86,9 @@ def _psd(h: np.ndarray) -> np.ndarray:
 class Assembly:
     """エネルギー・勾配・疎ヘッセ行列の足し込み。"""
 
-    def __init__(self, n_nodes: int, need_hess: bool = True):
+    def __init__(self, n_nodes: int, need_hess: bool = True, project: bool = True):
         self.n = n_nodes
+        self.project = project          # False なら要素ヘッセ行列を半正定値に切り詰めない（本来のニュートン）
         self.energy = 0.0
         self.grad = np.zeros((n_nodes, 3))
         self.need_hess = need_hess
@@ -151,11 +169,12 @@ class RodSystem:
     section: Section
     contact_stiffness: float | None = None   # k [N/mm]（None なら 50·EA/d）
     friction: float = 0.0                    # μ
-    friction_eps: float = 1e-3               # 正則化のすべり量 [mm]（これ以下は付着扱い）
+    friction_eps: float = 1e-2               # 正則化のすべり量 [mm]（これ以下は付着扱い。2号の線径の約4%）
     obstacles: list = field(default_factory=list)
     self_contact: bool = True
     exclude_arc: float | None = None         # 同じロッド内で接触を見ない弧長（None なら 1.5·d）
     bend_scale: float = 1.0                  # 曲げ剛性の倍率（検証用）
+    rest_scale: float = 0.0                  # 自然曲率 = rest_scale × 初期形状の曲率（0 = 直線）
 
     def __post_init__(self) -> None:
         pts = [np.asarray(p, float) for p in self.points_list]
@@ -182,6 +201,12 @@ class RodSystem:
             node_rod[a:b] = r
         e0 = self.tri[:, 0] - node_rod[self.tri[:, 0]]
         self.tri_lsum = self.L0[e0] + self.L0[e0 + 1]
+        if len(self.tri):
+            i0, i1, i2 = self.tri.T
+            kb0, *_ = self._kb(self.X0[i1] - self.X0[i0], self.X0[i2] - self.X0[i1])
+            self.kb0 = kb0
+        else:
+            self.kb0 = np.zeros((0, 3))
         d = self.section.diameter
         self.k = self.contact_stiffness or 50.0 * self.section.axial.youngs * self.section.axial.area / d
         arc = self.exclude_arc if self.exclude_arc is not None else 1.5 * d
@@ -201,7 +226,7 @@ class RodSystem:
         asm.add_grad(np.column_stack([a, b]), np.stack([-f, f], axis=1))
         if asm.need_hess:
             tt = np.einsum("mi,mj->mij", t, t)
-            K = (dn / self.L0)[:, None, None] * tt + (np.maximum(nf, 0) / l)[:, None, None] * (np.eye(3) - tt)
+            K = (dn / self.L0)[:, None, None] * tt + ((np.maximum(nf, 0) if asm.project else nf) / l)[:, None, None] * (np.eye(3) - tt)
             H = np.zeros((len(a), 6, 6))
             H[:, :3, :3] = K; H[:, 3:, 3:] = K; H[:, :3, 3:] = -K; H[:, 3:, :3] = -K
             asm.add_hess(np.column_stack([a, b]), H)
@@ -209,29 +234,38 @@ class RodSystem:
     # ------------------------------------------------ 曲げ
     @staticmethod
     def _kb(e0: np.ndarray, e1: np.ndarray):
-        n0 = np.linalg.norm(e0, axis=1)
-        n1 = np.linalg.norm(e1, axis=1)
+        n0 = _norm(e0)
+        n1 = _norm(e1)
         D = n0 * n1 + np.einsum("ij,ij->i", e0, e1)
-        kb = 2.0 * np.cross(e0, e1) / D[:, None]
+        kb = 2.0 * _cross(e0, e1) / D[:, None]
         return kb, D, n0, n1
 
-    def _bend_grad_local(self, xa, xb, xc, w):
+    def _bend_grad_local(self, xa, xb, xc, w, c=None):
         e0, e1 = xb - xa, xc - xb
         kb, D, n0, n1 = self._kb(e0, e1)
         k2 = np.einsum("ij,ij->i", kb, kb)
+        if c is not None:
+            # E = w |κb - c|²：dE/dκb = 2w (κb - c) なので κb を κb - c に置き換えれば下の式がそのまま使える
+            kb = kb - c
+            energy = w * np.einsum("ij,ij->i", kb, kb)
+        else:
+            energy = None
         dD0 = (n1 / n0)[:, None] * e0 + e1
         dD1 = (n0 / n1)[:, None] * e1 + e0
         # dE/de = 2w J^T κb（J = ∂κb/∂e）
-        g0 = 2 * w[:, None] * (2 * np.cross(e1, kb) / D[:, None] - dD0 * (k2 / D)[:, None])
-        g1 = 2 * w[:, None] * (-2 * np.cross(e0, kb) / D[:, None] - dD1 * (k2 / D)[:, None])
-        return w * k2, np.stack([-g0, g0 - g1, g1], axis=1)
+        # J^T v = (2/D)(e1×v) - dD0 (κb·v)/D（v = dE/dκb / 2w）
+        kv = k2 if c is None else np.einsum("ij,ij->i", kb + c, kb)
+        g0 = 2 * w[:, None] * (2 * _cross(e1, kb) / D[:, None] - dD0 * (kv / D)[:, None])
+        g1 = 2 * w[:, None] * (-2 * _cross(e0, kb) / D[:, None] - dD1 * (kv / D)[:, None])
+        return (w * k2 if energy is None else energy), np.stack([-g0, g0 - g1, g1], axis=1)
 
     def _bend(self, x: np.ndarray, asm: Assembly) -> None:
         if len(self.tri) == 0 or self.bend_scale == 0:
             return
         i0, i1, i2 = self.tri.T
         w = self.bend_scale * self.section.bending_stiffness / self.tri_lsum
-        E, g = self._bend_grad_local(x[i0], x[i1], x[i2], w)
+        c = self.rest_scale * self.kb0 if self.rest_scale > 0 else None
+        E, g = self._bend_grad_local(x[i0], x[i1], x[i2], w, c)
         asm.energy += float(E.sum())
         asm.add_grad(self.tri, g)
         if asm.need_hess:
@@ -243,10 +277,11 @@ class RodSystem:
             for j in range(9):
                 lp, lm = loc.copy(), loc.copy()
                 lp[:, j] += h; lm[:, j] -= h
-                gp = self._bend_grad_local(lp[:, 0:3], lp[:, 3:6], lp[:, 6:9], w)[1].reshape(m, 9)
-                gm = self._bend_grad_local(lm[:, 0:3], lm[:, 3:6], lm[:, 6:9], w)[1].reshape(m, 9)
+                gp = self._bend_grad_local(lp[:, 0:3], lp[:, 3:6], lp[:, 6:9], w, c)[1].reshape(m, 9)
+                gm = self._bend_grad_local(lm[:, 0:3], lm[:, 3:6], lm[:, 6:9], w, c)[1].reshape(m, 9)
                 H[:, :, j] = (gp - gm) / (2 * h)
-            asm.add_hess(self.tri, _psd(0.5 * (H + np.swapaxes(H, 1, 2))))
+            H = 0.5 * (H + np.swapaxes(H, 1, 2))
+            asm.add_hess(self.tri, _psd(H) if asm.project else H)
 
     # ------------------------------------------------ 接触（ロッド同士）
     def candidate_pairs(self, x: np.ndarray, margin: float) -> np.ndarray:
@@ -271,10 +306,17 @@ class RodSystem:
         pa = x[a0] + s[:, None] * (x[a1] - x[a0])
         pb = x[b0] + t[:, None] * (x[b1] - x[b0])
         r = pa - pb
-        dist = np.maximum(np.linalg.norm(r, axis=1), 1e-12)
+        dist = np.maximum(_norm(r), 1e-12)
         nodes = np.column_stack([a0, a1, b0, b1])
         w = np.column_stack([1 - s, s, -(1 - t), -t])
         return nodes, w, r / dist[:, None], dist
+
+    def near_pairs(self, x: np.ndarray, pairs: np.ndarray, reach: float) -> np.ndarray:
+        """候補ペアのうち、中心線距離が 線径 + reach 未満のものだけ残す。"""
+        if len(pairs) == 0:
+            return pairs
+        *_, dist = self._edge_geometry(x, pairs)
+        return pairs[dist < self.section.diameter + reach]
 
     def _contact(self, x: np.ndarray, pairs: np.ndarray, asm: Assembly) -> None:
         if len(pairs) == 0:
@@ -351,8 +393,9 @@ class RodSystem:
             asm.add_hess(lag.nodes, H)
 
     # ------------------------------------------------ 合計
-    def internal(self, x: np.ndarray, pairs: np.ndarray, lag: FrictionLag | None, need_hess: bool = True) -> Assembly:
-        asm = Assembly(self.n_nodes, need_hess)
+    def internal(self, x: np.ndarray, pairs: np.ndarray, lag: FrictionLag | None, need_hess: bool = True,
+                 project: bool = True) -> Assembly:
+        asm = Assembly(self.n_nodes, need_hess, project)
         self._stretch(x, asm)
         self._bend(x, asm)
         self._contact(x, pairs, asm)

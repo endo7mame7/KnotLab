@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .curve import catmull_rom, min_distance_to_ring, min_self_distance, resample
+from .curve import catmull_rom, curvature, fair_curvature, min_distance_to_ring, min_self_distance, resample
 from .lines import Eye, Line
 
 
@@ -35,6 +35,17 @@ class KnotGeometry:
 
 def element_length(line: Line) -> float:
     return 0.25 * line.diameter
+
+
+MIN_BEND_RADIUS = 1.1  # 初期形状の最小曲率半径 / 線径（制御点補間の折れを除く）
+
+
+def _finish(ctrl, line: Line) -> np.ndarray:
+    """制御点 → Catmull-Rom → 要素長で再サンプリング → 折れのフェアリング → 再サンプリング。"""
+    dense = catmull_rom(np.array(ctrl), samples_per_seg=16)
+    pts = resample(dense, element_length(line))
+    pts = fair_curvature(pts, MIN_BEND_RADIUS * line.diameter)
+    return resample(pts, element_length(line))
 
 
 def straight(line: Line, length_d: float = 60.0) -> KnotGeometry:
@@ -90,8 +101,7 @@ def clinch(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
     ctrl.append((x_d, R, r_ret))
     ctrl.append((x_d, R, r_ret + 6.0 * d))
 
-    dense = catmull_rom(np.array(ctrl), samples_per_seg=16)
-    pts = resample(dense, element_length(line))
+    pts = _finish(ctrl, line)
     geo = KnotGeometry(
         "clinch", pts, d, eye, standing_end=0, tag_end=len(pts) - 1,
         tag_pull_dir=(0.0, 0.0, 1.0),
@@ -104,12 +114,16 @@ KNOTS = {"clinch": clinch}
 
 
 def check_clearance(geo: KnotGeometry) -> dict:
-    """初期形状の食い込みチェック。clear が False の形状は解析に回さない。"""
+    """初期形状のチェック（食い込み・最小曲率半径）。clear が False の形状は解析に回さない。"""
     d = geo.diameter
     dmin, i, j = min_self_distance(geo.points, exclude_arc=2.0 * d)
     out = {"selfMin": dmin, "selfPair": (i, j), "selfOk": dmin >= 1.02 * d}
     if geo.eye is not None:
         ring = min_distance_to_ring(geo.points, geo.eye.ring_radius)
         out.update(ringMin=ring, ringOk=ring >= 1.02 * (geo.eye.wire_radius + d / 2))
-    out["clear"] = out["selfOk"] and out.get("ringOk", True)
+    kmax = float(np.max(curvature(geo.points)))
+    out["minBendRadius"] = 1.0 / kmax if kmax > 0 else math.inf
+    # 再サンプリングで少し下がるので、フェアリングの目標（1.1d）より緩い 0.9d で判定する
+    out["bendOk"] = out["minBendRadius"] >= 0.9 * d
+    out["clear"] = out["selfOk"] and out.get("ringOk", True) and out["bendOk"]
     return out

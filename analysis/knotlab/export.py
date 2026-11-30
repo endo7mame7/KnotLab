@@ -82,7 +82,7 @@ def result_json(cid: str, line: Line, extract: dict, breaks: dict[str, Break],
             "tensileStrengthMpa": round(line.tensile_strength_mpa, 2),
             "failureStrain": line.material.failure_strain,
             "friction": line.material.friction,
-            "solver": "Abaqus/Explicit B31",
+            "solver": extract.get("meta", {}).get("solver", "Abaqus/Explicit B31"),
             "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         },
     }

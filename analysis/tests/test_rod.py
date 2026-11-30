@@ -15,15 +15,16 @@ def _straight(n: int, length: float) -> np.ndarray:
     return np.column_stack([np.linspace(0, length, n), np.zeros(n), np.zeros(n)])
 
 
-def test_gradient_and_hessian_match_finite_difference():
-    """伸び（塑性域）・曲げ・ロッド同士の接触・トーラス接触・摩擦の勾配を数値微分と比べる。"""
+@pytest.mark.parametrize("rest_scale", [0.0, 0.6])
+def test_gradient_and_hessian_match_finite_difference(rest_scale):
+    """伸び（塑性域）・曲げ（自然曲率あり/なし）・ロッド同士の接触・トーラス接触・摩擦の勾配を数値微分と比べる。"""
     sec = section_from_line(LINE)
     d = sec.diameter
     rng = np.random.default_rng(0)
     a = np.column_stack([np.linspace(-1.3, 1.3, 12), np.zeros(12), np.zeros(12)]) + rng.normal(0, 0.01, (12, 3))
     b = np.column_stack([np.zeros(10), np.linspace(-1, 1, 10), np.full(10, 0.8 * d)]) + rng.normal(0, 0.01, (10, 3))
-    s = RodSystem([a, b], sec, friction=0.2, obstacles=[Torus(2.0, 0.5)])
-    x = s.X0.copy()
+    s = RodSystem([a, b], sec, friction=0.2, obstacles=[Torus(2.0, 0.5)], rest_scale=rest_scale)
+    x = s.X0 + rng.normal(0, 0.01, s.X0.shape)
     lag = s.friction_lag(x, x + rng.normal(0, 0.002, x.shape))
     assert len(lag.lam) > 0
     pairs = s.candidate_pairs(x, 0.1)

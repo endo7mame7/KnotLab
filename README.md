@@ -1,7 +1,8 @@
 # KnotLab
 
 釣り糸の結び方（ノット）による強度を、FEM の結果をもとにブラウザで見える化するシミュレーター。
-GitHub Pages で公開する静的サイトで、重い解析は事前に Abaqus で行い、結果だけを配信する。
+GitHub Pages で公開する静的サイトで、解析は自作のロッドソルバ（離散弾性ロッド）で事前に行い、結果だけを配信する。
+商用ソルバは使わない（Abaqus 用の入力生成は参考実装として残している）。
 
 フェーズ構成：**1. 糸同士（いまここ）** → 2. 仕掛け（オモリ・ルアー・ジグ・エギ） → 3. ファイト（魚）
 
@@ -13,11 +14,12 @@ analysis/                 解析側（Python）
     lines.py              糸・アイの諸元（号数→線径、公称強力、物性の仮値）
     curve.py              中心線の補間・再サンプリング・食い込みチェック
     knots.py              ノットの初期形状（いまはクリンチと直線引張）
-    abaqus_inp.py         Abaqus/Explicit 梁モデル（B31）の入力ファイル生成
+    abaqus_inp.py         （参考）Abaqus/Explicit 梁モデルの入力ファイル生成
+    rod/                  （予定）自作の離散弾性ロッドソルバ
     criteria.py           破断判定 A（表面ひずみ）/ B（張力＋曲げ）
     export.py             Web 用 JSON（geometry / result / index）の書き出し
   abaqus_scripts/
-    extract_odb.py        ODB → extract.json（abaqus python で実行）
+    extract_odb.py        （参考）ODB → extract.json
   tests/                  pytest
 web/                      表示側（Vite + TypeScript + Three.js）
   public/data/            解析から書き出したデータ（index.json, cases/<id>/）
@@ -25,6 +27,9 @@ web/                      表示側（Vite + TypeScript + Three.js）
 ```
 
 ## 解析の流れ
+
+> ソルバは自作 DER に切り替え予定。以下は現時点のコード（Abaqus 経路）の手順で、DER 実装後に
+> 「build → DER で解く → result」の流れに置き換える。extract.json の形式と result 以降は共通。
 
 ```bash
 cd analysis

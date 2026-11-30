@@ -136,3 +136,115 @@ def eye_linking(points: np.ndarray, ring_radius: float) -> tuple[int, int]:
     inside = np.hypot(q[:, 1], q[:, 2]) < ring_radius
     s = np.sign(B[cross, 0] - A[cross, 0])[inside]
     return int(s.sum()), int(inside.sum())
+
+
+# ---------------------------------------------------------------- 糸＋アイの絡み目
+
+def _determinant_multi(comps: list[np.ndarray]) -> int:
+    """複数の閉ポリライン（成分）からなる絡み目の行列式（Fox 彩色行列の小行列式）。分離した絡み目は 0。"""
+    segs_a, segs_b, cid, loc, sizes = [], [], [], [], []
+    for c, P in enumerate(comps):
+        n = len(P)
+        segs_a.append(P)
+        segs_b.append(np.roll(P, -1, axis=0))
+        cid.append(np.full(n, c))
+        loc.append(np.arange(n))
+        sizes.append(n)
+    A, B = np.vstack(segs_a), np.vstack(segs_b)
+    cid, loc = np.concatenate(cid), np.concatenate(loc)
+    sizes = np.array(sizes)
+    off = np.concatenate([[0], np.cumsum(sizes)[:-1]])
+    i, j = np.triu_indices(len(A), k=1)
+    same = cid[i] == cid[j]
+    nloc = sizes[cid[i]]
+    adj = same & ((np.abs(loc[i] - loc[j]) == 1) | (np.abs(loc[i] - loc[j]) == nloc - 1))
+    i, j = i[~adj], j[~adj]
+    a, b, c_, d = A[i, :2], B[i, :2], A[j, :2], B[j, :2]
+    r, s = b - a, d - c_
+    den = r[:, 0] * s[:, 1] - r[:, 1] * s[:, 0]
+    ok = np.abs(den) > 1e-9 * np.hypot(r[:, 0], r[:, 1]) * np.hypot(s[:, 0], s[:, 1])
+    qa = c_ - a
+    t = np.where(ok, (qa[:, 0] * s[:, 1] - qa[:, 1] * s[:, 0]) / np.where(ok, den, 1), -1)
+    u = np.where(ok, (qa[:, 0] * r[:, 1] - qa[:, 1] * r[:, 0]) / np.where(ok, den, 1), -1)
+    eps = 1e-9
+    hit = ok & (t >= -eps) & (t <= 1 + eps) & (u >= -eps) & (u <= 1 + eps)
+    i, j, t, u = i[hit], j[hit], np.clip(t[hit], 0, 1), np.clip(u[hit], 0, 1)
+    # 位置 = 成分の先頭 + 線分番号 + パラメータ（成分内で巡回）
+    def gpos(k, w):
+        return off[cid[k]] + (loc[k] + w) % sizes[cid[k]]
+    pi, pj = gpos(i, t), gpos(j, u)
+    if len(pi):
+        key = np.round(np.column_stack([pi, pj]) * 1e6).astype(np.int64)
+        _, first = np.unique(key, axis=0, return_index=True)
+        first = np.sort(first)
+        i, j, t, u, pi, pj = i[first], j[first], t[first], u[first], pi[first], pj[first]
+    zi = A[i, 2] + t * (B[i, 2] - A[i, 2])
+    zj = A[j, 2] + u * (B[j, 2] - A[j, 2])
+    under = np.where(zi < zj, pi, pj)
+    over = np.where(zi < zj, pj, pi)
+    # 弧：成分ごとに under の位置で区切る（under のない成分は成分全体で1つの弧）
+    arcs = []          # (成分, 区切り位置の配列)
+    arc_base = []
+    n_arcs = 0
+    comp_of = lambda p: int(np.searchsorted(off, p, side="right") - 1)
+    unders_by = [np.sort(under[[comp_of(p) == c for p in under]]) for c in range(len(comps))]
+    for c in range(len(comps)):
+        arc_base.append(n_arcs)
+        n_arcs += max(len(unders_by[c]), 1)
+
+    def arc_of(p):
+        c = comp_of(p)
+        ub = unders_by[c]
+        if len(ub) == 0:
+            return arc_base[c]
+        return arc_base[c] + int(np.searchsorted(ub, p, side="right") - 1) % len(ub)
+
+    rows = []
+    for uu, oo in zip(under, over):
+        c = comp_of(uu)
+        ub = unders_by[c]
+        k = int(np.searchsorted(ub, uu))
+        row = [0] * n_arcs
+        row[arc_of(oo)] += 2
+        row[arc_base[c] + (k - 1) % len(ub)] -= 1
+        row[arc_base[c] + k] -= 1
+        rows.append(row)
+    if not rows:
+        return 0 if len(comps) > 1 else 1
+    minor = [r[:-1] for r in rows[:-1]]
+    return abs(_bareiss_det(minor))
+
+
+def ring_curve(ring_radius: float, n: int = 240) -> np.ndarray:
+    th = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    return np.column_stack([np.zeros(n), ring_radius * np.cos(th), ring_radius * np.sin(th)])
+
+
+def link_determinant(points: np.ndarray, ring_radius: float, trials: int = 5, seed: int = 0) -> int:
+    """（両端を閉じた糸）＋（アイの中心線の円）の2成分の絡み目の行列式。多数決。
+
+    ヌース型（ユニ・パロマーなど）はアイを抜くと糸だけではほどける（knot_determinant = 1）ので、
+    アイと合わせた絡み目で結び方を判別する。糸がアイを1回くぐるだけ（ホップの絡み目）なら 2。
+    """
+    P0 = close_curve(points)
+    ring = ring_curve(ring_radius)
+    rng = np.random.default_rng(seed)
+    vals = []
+    for _ in range(trials):
+        Rm = _rotation(rng)
+        vals.append(_determinant_multi([P0 @ Rm.T, ring @ Rm.T]))
+    return max(set(vals), key=vals.count)
+
+
+def tag_knot_determinant(points: np.ndarray, start: int, back: tuple[float, float, float] = (-1.0, 0.0, 0.0),
+                         reach: float = 30.0) -> int:
+    """端糸の部分（points[start:]）だけの結び目の行列式。始点を back 方向へ遠くまで伸ばして閉じる。
+
+    ユニ・パロマーのようなヌース型は、本線やアイと合わせると位相的には外せてしまう
+    （コイルを折り返しの端やアイの上から抜き取れる）ので、端糸が自分で作っている結び目で判別する。
+    """
+    tag = np.asarray(points)[start:]
+    b = np.asarray(back, float)
+    b /= np.linalg.norm(b)
+    left = np.linspace(tag[0] + reach * b, tag[0], 60)[:-1]
+    return knot_determinant(np.vstack([left, tag]))

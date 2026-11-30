@@ -2,9 +2,9 @@
 import numpy as np
 import pytest
 
-from knotlab.knots import clinch, straight
+from knotlab.knots import KNOTS, clinch, straight
 from knotlab.lines import EYES, make_line
-from knotlab.topology import _determinant_once, _rotation, eye_linking, knot_determinant
+from knotlab.topology import _determinant_once, _rotation, eye_linking, knot_determinant, tag_knot_determinant
 
 T = np.linspace(0, 2 * np.pi, 400, endpoint=False)
 KNOWN = {
@@ -36,3 +36,33 @@ def test_clinch_fingerprint(turns):
     assert {_determinant_once(P @ _rotation(rng).T) for _ in range(5)} == {4 * turns + 3}
     link, passes = eye_linking(geo.points, geo.eye.ring_radius)
     assert abs(link) == 1 and passes == 1
+
+
+@pytest.mark.parametrize("turns", [1, 2, 5])
+def test_improved_clinch_fingerprint(turns):
+    """改良クリンチ：クリンチ（4n+3）にもう一度くぐらせるので系列が変わる（4n+7）。アイは1回くぐる。"""
+    geo = KNOTS["improved_clinch"](make_line("nylon", 2), EYES["eye1"], turns=turns)
+    assert knot_determinant(geo.points) == 4 * turns + 7
+    link, passes = eye_linking(geo.points, geo.eye.ring_radius)
+    assert abs(link) == 1 and passes == 1
+
+
+@pytest.mark.parametrize("turns", [1, 2, 3, 5])
+def test_uni_fingerprint(turns):
+    """ユニ：端糸だけで turns 回の多重ひと結び＝トーラス結び目 T(2, 2n+1)（行列式 2n+1）。
+    1回＝ひと結び（3）、2回＝二重のひと結び（5_1、5）。全体ではヌースなので糸だけの行列式は 1。"""
+    geo = KNOTS["uni"](make_line("nylon", 2), EYES["eye1"], turns=turns)
+    assert tag_knot_determinant(geo.points, geo.notes["tagStart"]) == 2 * turns + 1
+    assert knot_determinant(geo.points) == 1
+    link, passes = eye_linking(geo.points, geo.eye.ring_radius)
+    assert abs(link) == 1 and passes == 1
+
+
+@pytest.mark.parametrize("knot", ["clinch", "improved_clinch", "uni"])
+@pytest.mark.parametrize("gou", [2.0, 4.0, 8.0])
+@pytest.mark.parametrize("eye", sorted(EYES))
+def test_knot_shapes_are_clear(knot, gou, eye):
+    """食い込みなし・最小曲率半径 ≥ 0.9d（全ノット・全号数・全アイ）。"""
+    from knotlab.knots import check_clearance
+    chk = check_clearance(KNOTS[knot](make_line("fluoro", gou), EYES[eye]))
+    assert chk["clear"], chk

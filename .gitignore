@@ -1,0 +1,11 @@
+# web
+node_modules/
+web/dist/
+
+# analysis：入力ファイルや ODB は再生成できる・大きいのでコミットしない
+analysis/runs/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+.DS_Store

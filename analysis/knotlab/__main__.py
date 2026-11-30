@@ -47,7 +47,10 @@ def cmd_build(a: argparse.Namespace) -> None:
 def _write_run(cid: str, geo, line, web: bool) -> None:
     run = RUNS / cid
     run.mkdir(parents=True, exist_ok=True)
-    (run / f"{cid}.inp").write_text(write_inp(geo, line, cid), encoding="utf-8")
+    try:
+        (run / f"{cid}.inp").write_text(write_inp(geo, line, cid), encoding="utf-8")
+    except ValueError as e:     # Abaqus 入力は参考実装。作れない形状（パロマーなど）は飛ばす
+        print(f"{cid}: Abaqus 入力は作らない（{e}）")
     meta = geometry_json(cid, geo, line)
     write_json(run / "geometry.json", meta)
     if web:

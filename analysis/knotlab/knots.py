@@ -207,7 +207,115 @@ def uni(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
     )
 
 
-KNOTS = {"clinch": clinch, "improved_clinch": improved_clinch, "uni": uni}
+def _rmf_normals(pts: np.ndarray, n0: np.ndarray) -> np.ndarray:
+    """回転最小フレーム（double reflection 法）の法線。pts (N,3)、n0 は始点の法線。"""
+    t = np.gradient(pts, axis=0)
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    n = np.zeros_like(pts)
+    n[0] = n0 - (n0 @ t[0]) * t[0]
+    n[0] /= np.linalg.norm(n[0])
+    for i in range(len(pts) - 1):
+        v1 = pts[i + 1] - pts[i]
+        c1 = v1 @ v1
+        nl = n[i] - (2 / c1) * (v1 @ n[i]) * v1
+        tl = t[i] - (2 / c1) * (v1 @ t[i]) * v1
+        v2 = t[i + 1] - tl
+        c2 = v2 @ v2
+        n[i + 1] = nl - (2 / c2) * (v2 @ nl) * v2 if c2 > 1e-20 else nl
+        n[i + 1] /= np.linalg.norm(n[i + 1])
+    return n
+
+
+def palomar(line: Line, eye: Eye, loop_angle_deg: float = 60.0) -> KnotGeometry:
+    """パロマーノット（緩めた初期形状。接続相手はリングだけ＝ユーザー了承の案1）。
+
+    二つ折りの糸を1本の太いロープ R2（2本の中心間隔 2c）とみなして中心線を作る：
+      1. R2 の本線：y = y_s を -x へ進み、リングの穴を通ってアイ線材に巻き付き、折り返す（2本並んでくぐる）
+      2. 戻った R2 が本線の周りを半周回り込み、すぐアイ近くの小ループを -z → +z へくぐる
+         （R2 だけを見るとひと結び＝三葉結び目、行列式 3）
+      3. R2 の先（二つ折りの先端＝ループ B）は、リングの線材を角度 loop_angle_deg の位置で抱く
+         （実物ではルアー本体の付け根を回る。リングだけのモデルなので線材に掛ける）
+    R2 を回転最小フレームで2本に割り、先端は線材を -x 側から回る半円でつなぐ。
+    中心線の順：本線の引張端 → （アイ → ひと結び → ループ B → ひと結び → アイ）→ 端糸の先端。
+    """
+    d = line.diameter
+    R, rw = eye.ring_radius, eye.wire_radius
+    c = 0.65 * d                          # 2本の中心から各糸までの距離（中心間隔 1.3d）
+    D2 = 2 * c + d                        # R2 の実効直径
+    rho = rw + D2 / 2 + D2
+    y_s, y_t = R - rho, R + rho
+    a = 1.6 * D2
+    pitch = 2.2 * D2
+    r_ret = a + 1.6 * D2
+    x_d = rw + 2.0 * D2
+    x1 = 2.0 * x_d
+    x_far = x1 + 4 * pitch + 14 * D2
+
+    ctrl: list[tuple[float, float, float]] = []
+    for x in np.linspace(x_far, 0.0, 7):
+        ctrl.append((x, y_s, 0.0))
+    for phi in np.linspace(0.0, math.pi, 9)[1:]:
+        ctrl.append((-rho * math.sin(phi), R - rho * math.cos(phi), 0.0))
+    ctrl.append((x1 * 0.5, y_t, 0.0))
+    total = 1.5 * math.pi                 # +y → +z → -y → -z（半周と少し）
+    for t in np.linspace(0.0, total, 13):
+        r = a + (2 * rho - a) * max(0.0, 1.0 - t / math.pi)
+        ctrl.append((x1 + pitch * t / (2 * math.pi), y_s + r * math.cos(t), r * math.sin(t)))
+    ctrl += [(x_d + 1.5 * D2, y_s, -r_ret), (x_d, R, -r_ret), (x_d, R, 0.0), (x_d, R, r_ret)]
+    i_tuck = len(ctrl) - 1
+    # ループ B へ：リング上の点 Q（角度 θ）の +x 側から近づく
+    th = math.radians(loop_angle_deg)
+    er = np.array([0.0, math.cos(th), math.sin(th)])
+    Q = R * er
+    rho_b = rw + d / 2 + d
+    xB = rho_b + 1.5 * D2
+    P1 = np.array([x_d + 2.0 * D2, 0.0, 0.0]) + (R + 0.6 * D2) * er
+    ctrl.append(tuple(P1))
+    ctrl.append(tuple(Q + np.array([xB, 0.0, 0.0])))
+
+    dense = catmull_rom(np.array(ctrl), samples_per_seg=16)
+    C = resample(dense, 0.25 * d)
+    # 小ループをくぐった後から先は、2本の並びを e_r（リングの半径方向）へ回していく
+    j_tuck = int(np.argmin(np.linalg.norm(C - np.array(ctrl[i_tuck]), axis=1)))
+    n = _rmf_normals(C, np.array([0.0, 0.0, 1.0]))
+    t_end = C[-1] - C[-2]
+    t_end /= np.linalg.norm(t_end)
+    target = er - (er @ t_end) * t_end
+    target /= np.linalg.norm(target)
+    b_end = np.cross(t_end, n[-1])
+    ang = math.atan2(target @ b_end, target @ n[-1])
+    tt = np.gradient(C, axis=0)
+    tt /= np.linalg.norm(tt, axis=1, keepdims=True)
+    for k in range(j_tuck, len(C)):
+        w = (k - j_tuck) / max(len(C) - 1 - j_tuck, 1)
+        phi = ang * w
+        bk = np.cross(tt[k], n[k])
+        n[k] = math.cos(phi) * n[k] + math.sin(phi) * bk
+    S = C + c * n
+    T = C - c * n
+    # 先端：各糸を x=0 の線材の外側・内側（Q ± rho_b e_r）へ寄せ、-x 側を回る半円でつなぐ
+    ex = np.array([1.0, 0.0, 0.0])
+    s_tip = [S[-1] + (Q + rho_b * er - S[-1]) * u for u in (0.5, 1.0)]
+    arc = [Q + rho_b * (math.cos(p) * er - math.sin(p) * ex) for p in np.linspace(0, math.pi, 13)[1:-1]]
+    t_tip = [T[-1] + (Q - rho_b * er - T[-1]) * u for u in (1.0, 0.5)]
+    # 端糸（T）はひと結びの先 6·D2 で切る
+    x_tag = x1 + 2 * pitch + 6 * D2
+    T_keep = T[::-1]
+    cut = np.nonzero(T_keep[:, 0] <= x_tag)[0]
+    T_keep = T_keep[: cut[-1] + 1] if len(cut) else T_keep
+    pts = np.vstack([S, s_tip, arc, t_tip, T_keep])
+    pts = resample(pts, element_length(line))
+    pts = fair_curvature(pts, MIN_BEND_RADIUS * d)
+    pts = resample(pts, element_length(line))
+    tip = int(np.argmin(np.linalg.norm(pts - (Q - rho_b * ex), axis=1)))   # ループ B の先端（線材の -x 側）
+    return KnotGeometry(
+        "palomar", pts, d, eye, standing_end=0, tag_end=len(pts) - 1,
+        tag_pull_dir=(1.0, 0.0, 0.0),
+        notes={"loopAngleDeg": loop_angle_deg, "doubleSpacing": 2 * c, "loopTip": tip},
+    )
+
+
+KNOTS = {"clinch": clinch, "improved_clinch": improved_clinch, "palomar": palomar, "uni": uni}
 
 
 def check_clearance(geo: KnotGeometry) -> dict:

@@ -151,7 +151,7 @@ async function main(): Promise<void> {
       scene.setShape(geo.points, null);
       scene.setMarker(null);
       $("eff").textContent = "—";
-      $("eff-note").textContent = "Abaqus で解析し result.json を置くと表示されます";
+      $("eff-note").textContent = "DER で解析すると表示されます（python -m knotlab solve）";
       $("frame-label").textContent = "—";
     } else {
       const fr = result.frames[state.frame];

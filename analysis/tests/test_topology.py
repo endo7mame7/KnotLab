@@ -58,7 +58,7 @@ def test_uni_fingerprint(turns):
     assert abs(link) == 1 and passes == 1
 
 
-@pytest.mark.parametrize("knot", ["clinch", "improved_clinch", "uni"])
+@pytest.mark.parametrize("knot", ["clinch", "improved_clinch", "palomar", "uni"])
 @pytest.mark.parametrize("gou", [2.0, 4.0, 8.0])
 @pytest.mark.parametrize("eye", sorted(EYES))
 def test_knot_shapes_are_clear(knot, gou, eye):
@@ -66,3 +66,16 @@ def test_knot_shapes_are_clear(knot, gou, eye):
     from knotlab.knots import check_clearance
     chk = check_clearance(KNOTS[knot](make_line("fluoro", gou), EYES[eye]))
     assert chk["clear"], chk
+
+
+@pytest.mark.parametrize("gou", [2.0, 8.0])
+def test_palomar_fingerprint(gou):
+    """パロマー：本線側の1本をループ B の先端まで取り出すと、二つ折りで作ったひと結び（行列式 3）。
+    アイの円板は 3 回くぐる（2本並び＋ループ B の内側の脚）。"""
+    import numpy as np
+    geo = KNOTS["palomar"](make_line("nylon", gou), EYES["eye1"])
+    p, tip = geo.points, geo.notes["loopTip"]
+    half = np.vstack([p[: tip + 1], np.linspace(p[tip], p[tip] + np.array([-30.0, 0, 0]), 60)[1:]])
+    assert knot_determinant(half) == 3
+    link, passes = eye_linking(p, geo.eye.ring_radius)
+    assert abs(link) == 1 and passes == 3

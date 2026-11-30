@@ -62,6 +62,30 @@ class Cylinder:
         return dist - self.radius, r / dist[:, None]
 
 
+@dataclass
+class LineContinuation:
+    """本線の引張端の先に続く糸を表す半無限円柱（origin から direction へ、半径 radius）。
+
+    モデルの本線は有限長で切ってあるので、そのままだとループが本線の端から抜けられてしまう。
+    実際の本線はリールまで続いているので、端の先を剛体の円柱で塞ぐ。origin は引張端に合わせて動かす。
+    exclude の節点（本線自身の端付近）は接触を見ない。
+    """
+    origin: np.ndarray
+    direction: np.ndarray
+    radius: float
+    exclude: np.ndarray
+
+    def sdf(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        u = self.direction / np.linalg.norm(self.direction)
+        r = x - self.origin
+        t = np.maximum(r @ u, 0.0)
+        v = r - np.outer(t, u)
+        dist = np.maximum(np.linalg.norm(v, axis=1), 1e-12)
+        phi = dist - self.radius
+        phi[self.exclude] = np.inf
+        return phi, v / dist[:, None]
+
+
 # ---------------------------------------------------------------- 補助
 
 def _cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:

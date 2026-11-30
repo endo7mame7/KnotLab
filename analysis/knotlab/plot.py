@@ -17,7 +17,7 @@ def plot_views(points: np.ndarray, diameter: float, eye=None, path: str = "shape
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
 
-    plt.rcParams["font.family"] = ["IPAGothic", "Noto Sans CJK JP", "DejaVu Sans"]
+    plt.rcParams["font.family"] = ["IPAGothic", "DejaVu Sans"]
 
     p = np.asarray(points)
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])

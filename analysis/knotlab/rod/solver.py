@@ -144,10 +144,11 @@ class QuasiStaticSolver:
             return None
         return p if np.all(np.isfinite(p)) else None
 
-    def solve(self, x_n: np.ndarray, prescribed: np.ndarray, f_ext: np.ndarray | None = None) -> StepResult:
+    def solve(self, x_n: np.ndarray, prescribed: np.ndarray, f_ext: np.ndarray | None = None,
+              x_init: np.ndarray | None = None) -> StepResult:
         """遅延摩擦をくり返し更新して 1 荷重ステップを解く。"""
         lag = self.sys.friction_lag(x_n, x_n) if self.sys.friction > 0 else None
-        out = self.step(x_n, prescribed, f_ext, lag)
+        out = self.step(x_n, prescribed, f_ext, lag, x_init=x_init)
         for _ in range(self.opt.lag_iters - 1):
             if lag is None:
                 break
@@ -164,7 +165,7 @@ class QuasiStaticSolver:
         return float(np.max(np.abs(g))) if g.size else 0.0
 
     def solve_robust(self, x_n: np.ndarray, prescribed: np.ndarray, f_ext: np.ndarray | None = None,
-                     eta0: float = 1e-3, max_sub: int = 300) -> StepResult:
+                     eta0: float = 1e-3, max_sub: int = 300, x_init: np.ndarray | None = None) -> StepResult:
         """まず静的に解き、収束しなければ減衰付きの擬似時間ステップで釣り合いまで進める（陰的 Euler）。
 
         飛び移り（スナップスルー）や締め込みで急に形が変わる所を通すため。サブステップごとに
@@ -172,7 +173,7 @@ class QuasiStaticSolver:
         サブステップでほとんど動かなくなったら、減衰なし（摩擦込み）で解き直し、収束すればそれを返す。
         固着中は弾性力が摩擦力と釣り合うので、摩擦を除いた残差では判定しない。
         """
-        out = self.solve(x_n, prescribed, f_ext)
+        out = self.solve(x_n, prescribed, f_ext, x_init=x_init)
         if out.converged:
             return out
         ax = self.sys.section.axial

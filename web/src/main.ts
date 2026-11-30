@@ -100,9 +100,9 @@ async function main(): Promise<void> {
     );
   }
 
-  /** 選択を変え、組み合わせが無ければ同じノットの最初のケースに寄せる */
+  /** 選択を変え、組み合わせが無ければ同じノットの最初のケースに寄せる（判定の切り替えではフレームを保つ） */
   function select(patch: Partial<State>): void {
-    Object.assign(state, patch, "frame" in patch ? {} : { frame: 0 });
+    Object.assign(state, patch, "frame" in patch || "field" in patch ? {} : { frame: 0 });
     if (!current()) {
       const fallback =
         cases.find((c) => c.knot === state.knot && c.material === state.material && c.gou === state.gou) ??
@@ -164,12 +164,21 @@ async function main(): Promise<void> {
       const eff = crit?.efficiency;
       $("eff").textContent = eff == null ? "—" : (eff * 100).toFixed(1);
       $("eff-note").textContent =
-        crit?.breakLoadN == null ? "この基準では破断に達していません" : `破断荷重 ${crit.breakLoadN.toFixed(2)} N`;
+        crit?.breakLoadN != null
+          ? `破断荷重 ${crit.breakLoadN.toFixed(2)} N`
+          : result.slipped && result.slipEfficiency != null
+            ? `この基準で破断する前にすべって抜けた（最大荷重 ${result.peakLoadN?.toFixed(2)} N、直線強度比 ${(result.slipEfficiency * 100).toFixed(1)}%）`
+            : "この基準では破断に達していません";
       const be = crit?.breakElement;
       const reached = crit?.breakFrame != null && fr.frame >= Math.floor(crit.breakFrame);
       scene.setMarker(be != null && reached ? shape[Math.min(be + 1, shape.length - 1)] : null);
       $("frame-label").textContent = `${fr.loadN.toFixed(2)} N`;
       if (result.straightStrengthN) facts.push(["直線強度（解析）", `${result.straightStrengthN.toFixed(2)} N`]);
+      if (result.peakLoadN != null) facts.push(["最大荷重", `${result.peakLoadN.toFixed(2)} N`]);
+      if (result.slipped) {
+        const se = result.slipEfficiency;
+        facts.push(["すべり", se == null ? "最大荷重のあと抜けた" : `抜けた（直線強度比 ${(se * 100).toFixed(1)}%）`]);
+      }
     }
     $("facts").replaceChildren(
       ...facts.flatMap(([k, v]) => {

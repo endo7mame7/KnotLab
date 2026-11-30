@@ -55,6 +55,9 @@ export interface Result {
   caseId: string;
   straightStrengthN: number | null;
   criteria: Record<string, CriterionResult>;
+  peakLoadN?: number;
+  slipped?: boolean;
+  slipEfficiency?: number | null;
   frames: ResultFrame[];
   meta: Record<string, string | number>;
 }

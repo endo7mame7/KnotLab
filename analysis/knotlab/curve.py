@@ -65,3 +65,32 @@ def min_distance_to_ring(points: np.ndarray, ring_radius: float) -> float:
     p = np.asarray(points)
     rho = np.hypot(p[:, 1], p[:, 2])
     return float(np.min(np.hypot(p[:, 0], rho - ring_radius)))
+
+
+def curvature(points: np.ndarray) -> np.ndarray:
+    """頂点ごとの離散曲率 [1/mm]（両端は 0）。2 tan(φ/2) / 平均エッジ長。"""
+    p = np.asarray(points, float)
+    e0, e1 = p[1:-1] - p[:-2], p[2:] - p[1:-1]
+    n0, n1 = np.linalg.norm(e0, axis=1), np.linalg.norm(e1, axis=1)
+    kb = 2 * np.linalg.norm(np.cross(e0, e1), axis=1) / (n0 * n1 + np.einsum("ij,ij->i", e0, e1))
+    return np.concatenate([[0.0], kb / (0.5 * (n0 + n1)), [0.0]])
+
+
+def fair_curvature(points: np.ndarray, min_radius: float, max_iter: int = 400, spread: int = 4) -> np.ndarray:
+    """曲率半径が min_radius を下回る所（と前後 spread 点）だけをラプラシアン平滑化する。端点は動かさない。
+
+    制御点補間で生じる折れを除くためのもの。平滑化すると曲線がわずかに内側へ寄るので、
+    呼び出し側で食い込みチェックをやり直すこと。
+    """
+    p = np.array(points, float)
+    for _ in range(max_iter):
+        k = curvature(p)
+        bad = np.nonzero(k > 1.0 / min_radius)[0]
+        if bad.size == 0:
+            break
+        mask = np.zeros(len(p), bool)
+        for o in range(-spread, spread + 1):
+            mask[np.clip(bad + o, 1, len(p) - 2)] = True
+        idx = np.nonzero(mask)[0]
+        p[idx] += 0.5 * (0.5 * (p[idx - 1] + p[idx + 1]) - p[idx])
+    return p

@@ -199,9 +199,11 @@ def solve_case(geo: KnotGeometry, line: Line, settings: RunSettings | None = Non
                 f"A={util['A']:.3f}, B={util['B']:.3f}, it={r.iterations}, {time.time() - t0:.0f}s")
         if min(util.values()) > st.stop_util:
             break
-        # すべって抜けた（最大荷重の後に荷重が 2 割未満まで落ちた）
-        peak = max(abs(f_["pullRF1"]) for f_ in frames)
-        if peak > 0 and abs(fr["pullRF1"]) < 0.2 * peak and k > 10:
+        # すべって抜けた（引張区間の最大荷重の後に 2 割未満まで落ちた）。締め込み荷重（フレーム 0）は含めない。
+        # ヌース型（ユニなど）は引張の初めに輪がアイまで滑って締まる区間があり、そこは荷重が小さいので、
+        # 最大荷重が締め込み荷重の 1.5 倍を超えてから判定する
+        peak = max(abs(f_["pullRF1"]) for f_ in frames[1:])
+        if peak > 1.5 * abs(frames[0]["pullRF1"]) and abs(fr["pullRF1"]) < 0.2 * peak:
             log(f"  slipped: RF {fr['pullRF1']:.3f} N < 20% of peak {peak:.3f} N")
             break
     stats["seconds"] = round(time.time() - t0, 1)

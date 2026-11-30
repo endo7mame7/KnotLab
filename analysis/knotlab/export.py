@@ -73,8 +73,10 @@ def result_json(cid: str, line: Line, extract: dict, breaks: dict[str, Break],
     straight = straight_breaks.get("A")
     loads = [abs(float(f["pullRF1"])) for f in frames]
     peak = max(loads) if loads else 0.0
-    # 最大荷重のあと 2 割未満まで落ちていれば、結び目がすべって抜けたとみなす
-    slipped = bool(loads) and loads[-1] < 0.2 * peak and loads.index(peak) < len(loads) - 1
+    # 引張区間（フレーム 1 以降）の最大荷重のあと 2 割未満まで落ちていれば、すべって抜けたとみなす
+    pull = loads[1:]
+    ppeak = max(pull) if pull else 0.0
+    slipped = bool(pull) and ppeak > 1.5 * loads[0] and pull[-1] < 0.2 * ppeak and pull.index(ppeak) < len(pull) - 1
     s_load = None if straight is None else straight.load_n
     return {
         "schema": SCHEMA_VERSION,

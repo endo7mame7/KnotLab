@@ -311,7 +311,8 @@ def palomar(line: Line, eye: Eye, loop_angle_deg: float = 60.0) -> KnotGeometry:
     return KnotGeometry(
         "palomar", pts, d, eye, standing_end=0, tag_end=len(pts) - 1,
         tag_pull_dir=(1.0, 0.0, 0.0),
-        notes={"loopAngleDeg": loop_angle_deg, "doubleSpacing": 2 * c, "loopTip": tip},
+        # 締め込みは本線と端糸の2本をそろえて同じ力で引く（端糸だけ弱いと、二つ折りの片方がひと結びから抜ける）
+        notes={"loopAngleDeg": loop_angle_deg, "doubleSpacing": 2 * c, "loopTip": tip, "tagHoldRatio": 1.0},
     )
 
 

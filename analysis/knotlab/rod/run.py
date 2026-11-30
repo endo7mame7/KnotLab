@@ -118,7 +118,9 @@ def solve_case(geo: KnotGeometry, line: Line, settings: RunSettings | None = Non
         tdir = np.asarray(geo.tag_pull_dir or (1.0, 0.0, 0.0), float)
         f = np.zeros_like(X0)
         f[pull, 0] = fc
-        f[tag] += tdir * fc * st.tag_hold_ratio
+        # 端糸を引く力の比はノットごとに上書きできる（パロマーは本線と端糸の2本をそろえて引く＝1.0）
+        hold = float(geo.notes.get("tagHoldRatio", st.tag_hold_ratio))
+        f[tag] += tdir * fc * hold
     if knot and st.checkpoint:
         import os
         if os.path.exists(st.checkpoint):

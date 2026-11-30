@@ -13,6 +13,10 @@
            ゆるい初期形状を自然になじませるホモトピー用で、両端を固定したまま 1→0 と下げてから荷重をかける。
            c をベクトルで持つので c ≠ 0 の間は剛体回転に不変でない（途中経過だけの話で、c = 0 の解は影響を受けない）。
            大きさだけ（(|κb|-c)²）にすると曲げの向きが自由に回れて悪条件になるため、こちらにしている
+  曲げ塑性: rest_scale = 0 のとき、自然曲率を大きさ c_p（plastic_c）で持ち E = EI (|κb| - c_p)² / (L0_{i-1}+L0_i)。
+           収束した各ステップの後に update_plastic() で弾完全塑性のリターンマッピングをする：
+           ||κb| - c_p| が降伏曲率 κ_p·ℓ を超えたら超えた分だけ c_p を動かす。κ_p = M_p / EI、
+           M_p = σy d³/6（円形断面の全塑性モーメント）。ねじれを持たないので曲げの向きは記憶しない
   接触   : Σ ½ k (d - dist)²            非隣接エッジ間（中心線距離 < 線径）
   剛体   : Σ ½ k (d/2 - φ(x))²          節点と剛体（トーラス・円柱）の符号付き距離 φ
   摩擦   : Σ μ λ f0(|u_T|)              正則化クーロン（λ・接線面は荷重ステップの始めで固定）
@@ -199,6 +203,7 @@ class RodSystem:
     exclude_arc: float | None = None         # 同じロッド内で接触を見ない弧長（None なら 1.5·d）
     bend_scale: float = 1.0                  # 曲げ剛性の倍率（検証用）
     rest_scale: float = 0.0                  # 自然曲率 = rest_scale × 初期形状の曲率（0 = 直線）
+    plastic: bool = False                    # 曲げ塑性（自然曲率の大きさ plastic_c を更新する）
 
     def __post_init__(self) -> None:
         pts = [np.asarray(p, float) for p in self.points_list]
@@ -231,6 +236,12 @@ class RodSystem:
             self.kb0 = kb0
         else:
             self.kb0 = np.zeros((0, 3))
+        self.plastic_c = np.zeros(len(self.tri))       # 塑性で残った自然曲率の大きさ（κb 単位）
+        ax = self.section.axial
+        d = self.section.diameter
+        self.plastic_moment = (ax.yield_stress * d ** 3 / 6.0) if ax.bilinear else math.inf
+        kp = self.plastic_moment / self.section.bending_stiffness
+        self.kb_yield = kp * 0.5 * self.tri_lsum      # 降伏曲率を κb の単位にしたもの
         d = self.section.diameter
         self.k = self.contact_stiffness or 50.0 * self.section.axial.youngs * self.section.axial.area / d
         arc = self.exclude_arc if self.exclude_arc is not None else 1.5 * d
@@ -264,10 +275,21 @@ class RodSystem:
         kb = 2.0 * _cross(e0, e1) / D[:, None]
         return kb, D, n0, n1
 
-    def _bend_grad_local(self, xa, xb, xc, w, c=None):
+    def _bend_grad_local(self, xa, xb, xc, w, c=None, cmag=None):
         e0, e1 = xb - xa, xc - xb
         kb, D, n0, n1 = self._kb(e0, e1)
         k2 = np.einsum("ij,ij->i", kb, kb)
+        if cmag is not None:
+            # E = w (|κb| - c)²：dE/dκb = 2w (1 - c/|κb|) κb
+            kn = np.sqrt(np.maximum(k2, 1e-24))
+            energy = w * (kn - cmag) ** 2
+            kmod = kb * (1.0 - cmag / kn)[:, None]
+            kv = np.einsum("ij,ij->i", kb, kmod)
+            dD0 = (n1 / n0)[:, None] * e0 + e1
+            dD1 = (n0 / n1)[:, None] * e1 + e0
+            g0 = 2 * w[:, None] * (2 * _cross(e1, kmod) / D[:, None] - dD0 * (kv / D)[:, None])
+            g1 = 2 * w[:, None] * (-2 * _cross(e0, kmod) / D[:, None] - dD1 * (kv / D)[:, None])
+            return energy, np.stack([-g0, g0 - g1, g1], axis=1)
         if c is not None:
             # E = w |κb - c|²：dE/dκb = 2w (κb - c) なので κb を κb - c に置き換えれば下の式がそのまま使える
             kb = kb - c
@@ -289,7 +311,8 @@ class RodSystem:
         i0, i1, i2 = self.tri.T
         w = self.bend_scale * self.section.bending_stiffness / self.tri_lsum
         c = self.rest_scale * self.kb0 if self.rest_scale > 0 else None
-        E, g = self._bend_grad_local(x[i0], x[i1], x[i2], w, c)
+        cm = self.plastic_c if (c is None and self.plastic and np.any(self.plastic_c > 0)) else None
+        E, g = self._bend_grad_local(x[i0], x[i1], x[i2], w, c, cm)
         asm.energy += float(E.sum())
         asm.add_grad(self.tri, g)
         if asm.need_hess:
@@ -301,8 +324,8 @@ class RodSystem:
             for j in range(9):
                 lp, lm = loc.copy(), loc.copy()
                 lp[:, j] += h; lm[:, j] -= h
-                gp = self._bend_grad_local(lp[:, 0:3], lp[:, 3:6], lp[:, 6:9], w, c)[1].reshape(m, 9)
-                gm = self._bend_grad_local(lm[:, 0:3], lm[:, 3:6], lm[:, 6:9], w, c)[1].reshape(m, 9)
+                gp = self._bend_grad_local(lp[:, 0:3], lp[:, 3:6], lp[:, 6:9], w, c, cm)[1].reshape(m, 9)
+                gm = self._bend_grad_local(lm[:, 0:3], lm[:, 3:6], lm[:, 6:9], w, c, cm)[1].reshape(m, 9)
                 H[:, :, j] = (gp - gm) / (2 * h)
             H = 0.5 * (H + np.swapaxes(H, 1, 2))
             asm.add_hess(self.tri, _psd(H) if asm.project else H)
@@ -429,22 +452,51 @@ class RodSystem:
         return asm
 
     # ------------------------------------------------ 出力用の量
-    def edge_fields(self, x: np.ndarray) -> dict[str, np.ndarray]:
+    def vertex_kb_norm(self, x: np.ndarray) -> np.ndarray:
+        """三つ組ごとの |κb|。"""
+        if len(self.tri) == 0:
+            return np.zeros(0)
+        i0, i1, i2 = self.tri.T
+        kb, *_ = self._kb(x[i1] - x[i0], x[i2] - x[i1])
+        return _norm(kb)
+
+    def update_plastic(self, x: np.ndarray) -> float:
+        """弾完全塑性のリターンマッピング（収束した状態 x で呼ぶ）。c_p の最大変化量（κb 単位）を返す。"""
+        if not self.plastic or not np.isfinite(self.plastic_moment) or len(self.tri) == 0:
+            return 0.0
+        kn = self.vertex_kb_norm(x)
+        e = kn - self.plastic_c
+        ky = self.kb_yield
+        new = np.where(e > ky, kn - ky, np.where(e < -ky, kn + ky, self.plastic_c))
+        new = np.maximum(new, 0.0)
+        dmax = float(np.max(np.abs(new - self.plastic_c)))
+        self.plastic_c = new
+        return dmax
+
+    def edge_fields(self, x: np.ndarray, kappa_ref: np.ndarray | None = None) -> dict[str, np.ndarray]:
         """要素（エッジ）ごとの SE1・SF1・SK1・SK2・SM1・SM2（extract.json と同じ意味）。
 
         曲率は頂点で κ = |κb| / (½(L0_{i-1}+L0_i)) とし、エッジ両端の頂点の平均を要素値にする。
         ねじれ角を持たないので材料座標系の2成分に分けられない。SK1 に大きさを入れ、SK2 = 0 とする
         （判定 A/B は hypot(SK1,SK2) しか使わないので結果は同じ）。
+        kappa_ref（頂点ごとの曲率 [1/mm]、長さ n_nodes）を与えると、SK1 = |κ - κ_ref| の要素平均
+        （基準状態からの曲率の大きさの変化）とし、SM1 = min(EI·SK1, M_p)（全塑性モーメントで頭打ち）とする。
         """
         e = x[self.edge_b] - x[self.edge_a]
         eps = np.linalg.norm(e, axis=1) / self.L0 - 1.0
         nf, _ = self.section.axial.force(eps)
-        kv = np.zeros(self.n_nodes)
-        if len(self.tri):
-            i0, i1, i2 = self.tri.T
-            kb, *_ = self._kb(x[i1] - x[i0], x[i2] - x[i1])
-            kv[i1] = np.linalg.norm(kb, axis=1) / (0.5 * self.tri_lsum)
+        kv = self.vertex_curvature(x)
+        if kappa_ref is not None:
+            kv = np.abs(kv - kappa_ref)
         kappa = 0.5 * (kv[self.edge_a] + kv[self.edge_b])
         ei = self.bend_scale * self.section.bending_stiffness
+        m = ei * kappa if kappa_ref is None else np.minimum(ei * kappa, self.plastic_moment)
         z = np.zeros_like(eps)
-        return {"SE1": eps, "SF1": nf, "SK1": kappa, "SK2": z, "SM1": ei * kappa, "SM2": z}
+        return {"SE1": eps, "SF1": nf, "SK1": kappa, "SK2": z, "SM1": m, "SM2": z}
+
+    def vertex_curvature(self, x: np.ndarray) -> np.ndarray:
+        """節点ごとの曲率 [1/mm]（端は 0）。"""
+        kv = np.zeros(self.n_nodes)
+        if len(self.tri):
+            kv[self.tri[:, 1]] = self.vertex_kb_norm(x) / (0.5 * self.tri_lsum)
+        return kv

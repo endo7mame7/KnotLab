@@ -3,13 +3,17 @@
 荷重は Abaqus 版（abaqus_inp.py）と同じ考え方：
   アイ        : 剛体トーラスで固定
   本線端      : y・z 拘束（全ステップ）
-  Step Cinch  : 本線端 +x と端糸先端（tag_pull_dir 方向）に 公称強力 × cinch_ratio を力制御で与える。
+  Step Cinch  : 本線端 +x に 公称強力 × cinch_ratio、端糸先端（tag_pull_dir 方向）にその tag_hold_ratio 倍を
+                力制御で与える（本線を引き、端糸は軽く持つ。実際の締め方）。
                 このとき自然曲率は初期形状の曲率（Abaqus の B31 と同じく初期形状が無応力）
-  Step Settle : 締め込み力をかけたまま、自然曲率を 0（直線）まで段階的に下げる。
-                糸の自然形状は直線。ゆるい形のまま自然曲率を抜くと巻きが大きく開いて結び目が崩れる
-                （指で形を保ったまま締める操作に相当）。Pull 以降の曲げは直線基準
+  Step Set    : 糸の自然形状は直線とし、締め込んだ形の曲率から曲げ塑性のくせを付ける
+                （直線から単調に曲げたとみなし、c_p = max(|κ| - κ_p, 0)。弾完全塑性）。
+                締め込み力をかけたまま釣り合わせ、くせの更新が収まるまでくり返す
+  Step Pull   : 端糸は解放（力 0）。本線端を締め込み後の位置から +x へ変位制御で引く。各段でくせを更新
 本線端の先には「その先も続く本線」を表す半無限の剛体円柱を置き、ループが本線の端から抜けないようにする。
-  Step Pull   : 端糸は解放（力 0）。本線端を締め込み後の位置から +x へ変位制御で引く
+
+判定に渡す曲率 SK1 は締め込み後（Set 終了時）からの曲率の大きさの変化、SM1 = min(EI·SK1, M_p)。
+巻き付き部の曲率半径は ≈ 線径なので、曲率そのもので判定すると締め込んだだけで「破断」になるため。
 直線引張（アイなし）は、端糸側の端を全固定して本線端を引く（Cinch なし）。
 
 出力（Pull の各ステップ = 1 フレーム）
@@ -33,15 +37,17 @@ from .system import LineContinuation, RodSystem, Torus
 
 @dataclass
 class RunSettings:
-    settle_steps: int = 5           # 締め込み後に自然曲率を初期形状→直線へ下げる段数
-    cinch_ratio: float = 0.10       # 締め込み力 / 公称強力
+    settle_steps: int = 8           # くせの更新と釣り合いのくり返しの上限
+    cinch_ratio: float = 0.10       # 締め込み力 / 公称強力（本線端）
+    tag_hold_ratio: float = 0.2     # 締め込み中に端糸を引く力 / 締め込み力（軽く持つ程度）。端糸を同じ力で
+                                    # 引くと、端糸でできたコイルが本線に沿ってアイから離れ、座らない
     cinch_steps: int = 10           # 締め込み力の増分数
     pull_step: float = 0.005        # 1 ステップの引張量 / 糸長
     pull_max: float = 0.8           # 引張量の上限 / 糸長
     stop_util: float = 1.1          # 判定 A・B の両方がこの値を超えたら打ち切る
     tol_ratio: float = 1e-5         # 残差の許容値 / 公称強力（2号で 3.6e-4 N）
     max_iter: int = 100             # 静的ニュートンの反復上限（超えたら減衰付き擬似時間ステップへ）
-    checkpoint: str | None = None   # 締め込み後の状態の保存先（.npy）。あれば読み込んで Cinch/Settle を省く
+    checkpoint: str | None = None   # 締め込み後の状態の保存先（.npz）。あれば読み込んで Cinch/Set を省く
 
 
 def _system(geo: KnotGeometry, line: Line) -> RodSystem:
@@ -54,7 +60,9 @@ def _system(geo: KnotGeometry, line: Line) -> RodSystem:
         u /= np.linalg.norm(u)
         d = line.diameter
         arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
-        near = np.nonzero(np.abs(arc - arc[pull]) < 4.0 * d)[0]
+        tag = geo.tag_end % len(p)
+        # 本線自身の端付近と、端糸の先端付近（先端が引っかかって一緒に引かれないように）は接触を見ない
+        near = np.nonzero((np.abs(arc - arc[pull]) < 4.0 * d) | (np.abs(arc - arc[tag]) < 10.0 * d))[0]
         # 円柱は引張端の 2d 手前から始める（Cinch で端が動くぶんの遅れを吸収する）
         obstacles = [Torus(geo.eye.ring_radius, geo.eye.wire_radius),
                      LineContinuation(p[pull] - 2.0 * d * u, u, d / 2, near)]
@@ -67,8 +75,9 @@ def _track_continuation(s: RodSystem, x: np.ndarray, pull: int) -> None:
             ob.origin = x[pull] - 2.0 * s.section.diameter * ob.direction / np.linalg.norm(ob.direction)
 
 
-def _frame(s: RodSystem, x: np.ndarray, X0: np.ndarray, pull: int, reac: np.ndarray, t: float) -> dict:
-    f = s.edge_fields(x)
+def _frame(s: RodSystem, x: np.ndarray, X0: np.ndarray, pull: int, reac: np.ndarray, t: float,
+           kappa_ref: np.ndarray | None = None) -> dict:
+    f = s.edge_fields(x, kappa_ref)
     row = {k: v.tolist() for k, v in f.items()}
     row.update(time=t, pullU1=float(x[pull, 0] - X0[pull, 0]), pullRF1=float(reac[pull, 0]),
                U=(x - X0).tolist())
@@ -104,39 +113,48 @@ def solve_case(geo: KnotGeometry, line: Line, settings: RunSettings | None = Non
 
     # ---- Cinch（力制御。本線端の x は自由。自然曲率 = 初期形状）
     resumed = False
-    if knot and st.checkpoint:
-        import os
-        if os.path.exists(st.checkpoint):
-            x = np.load(st.checkpoint)
-            resumed = True
-            fc = st.cinch_ratio * line.nominal_strength_n
-            log(f"  resumed from {st.checkpoint}")
-    if knot and not resumed:
+    if knot:
         fc = st.cinch_ratio * line.nominal_strength_n
         tdir = np.asarray(geo.tag_pull_dir or (1.0, 0.0, 0.0), float)
         f = np.zeros_like(X0)
+        f[pull, 0] = fc
+        f[tag] += tdir * fc * st.tag_hold_ratio
+    if knot and st.checkpoint:
+        import os
+        if os.path.exists(st.checkpoint):
+            ck = np.load(st.checkpoint)
+            x, s.plastic_c = ck["x"], ck["plastic_c"]
+            s.plastic = True
+            resumed = True
+            log(f"  resumed from {st.checkpoint}")
+    if knot and not resumed:
         s.rest_scale = 1.0
         for k in range(1, st.cinch_steps + 1):
-            f = np.zeros_like(X0)
-            f[pull, 0] = fc * k / st.cinch_steps
-            f[tag] += tdir * fc * k / st.cinch_steps
+            fk = f * (k / st.cinch_steps)
             _track_continuation(s, x, pull)
-            r = run(X0, f)
+            r = run(X0, fk)
             stats["cinchSteps"] += 1
             log(f"  cinch {k}/{st.cinch_steps}: F={fc * k / st.cinch_steps:.3f} N, it={r.iterations}, "
                 f"res={r.residual:.1e}, {time.time() - t0:.0f}s")
-        # ---- Settle（締め込み力をかけたまま自然曲率を直線へ）
+        # ---- Set（直線を自然形状とし、締め込んだ形から曲げ塑性のくせを付けて釣り合わせる）
+        s.rest_scale = 0.0
+        s.plastic = True
+        s.plastic_c = np.maximum(s.vertex_kb_norm(x) - s.kb_yield, 0.0)
         for k in range(1, st.settle_steps + 1):
-            s.rest_scale = 1.0 - k / st.settle_steps
             _track_continuation(s, x, pull)
             r = run(X0, f)
-            log(f"  settle {k}/{st.settle_steps}: it={r.iterations}, res={r.residual:.1e}, {time.time() - t0:.0f}s")
-        s.rest_scale = 0.0
+            dmax = s.update_plastic(x)
+            log(f"  set {k}: it={r.iterations}, res={r.residual:.1e}, Δc/κy={dmax / s.kb_yield.max():.3f}, "
+                f"{time.time() - t0:.0f}s")
+            if dmax < 0.01 * s.kb_yield.max():
+                break
         if st.checkpoint:
-            np.save(st.checkpoint, x)
+            np.savez(st.checkpoint, x=x, plastic_c=s.plastic_c)
     if knot:
         stats["topologyAfterCinch"] = knot_determinant(x)
         log(f"  det after cinch = {stats['topologyAfterCinch']}")
+    else:
+        s.plastic = True
 
     # ---- Pull（変位制御）
     fixed[pull, 0] = True
@@ -146,7 +164,8 @@ def solve_case(geo: KnotGeometry, line: Line, settings: RunSettings | None = Non
     reac0 = np.zeros_like(x)
     if knot:
         reac0[pull, 0] = fc          # 締め込み後は本線端に締め込み力がかかって釣り合っている
-    frames = [_frame(s, x, X0, pull, reac0, 0.0)]
+    kappa_ref = s.vertex_curvature(x)   # 判定の曲率は締め込み後からの変化で測る
+    frames = [_frame(s, x, X0, pull, reac0, 0.0, kappa_ref)]
     nsteps = int(round(st.pull_max / st.pull_step))
     du = st.pull_step * length
     # 予測子：1 段目は本線端から結び目（アイに最も近い節点、直線引張なら固定端）まで一様に伸ばす。
@@ -170,8 +189,9 @@ def solve_case(geo: KnotGeometry, line: Line, settings: RunSettings | None = Non
         x_prev = x.copy()
         _track_continuation(s, pres, pull)
         r = run(pres, None, guess)
+        s.update_plastic(x)
         stats["pullSteps"] += 1
-        fr = _frame(s, x, X0, pull, r.reaction, st.pull_step * k)
+        fr = _frame(s, x, X0, pull, r.reaction, st.pull_step * k, kappa_ref)
         frames.append(fr)
         util = {c: float(np.max(fn(fr, line))) for c, fn in CRITERIA.items()}
         if k % 5 == 0 or min(util.values()) > st.stop_util:

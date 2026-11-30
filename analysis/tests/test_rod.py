@@ -184,3 +184,47 @@ def test_straight_case_through_criteria():
     for c in CRITERIA:
         br = find_break(ext["frames"], LINE, c)
         assert br.load_n == pytest.approx(LINE.nominal_strength_n, rel=0.01)
+
+
+def test_plastic_bending_gradient():
+    """くせ（自然曲率の大きさ）ありの曲げエネルギーの勾配を数値微分と比べる。"""
+    sec = section_from_line(LINE)
+    t = np.linspace(0, 2.0, 15)
+    X = np.column_stack([np.sin(t), 1 - np.cos(t), 0.1 * t])
+    s = RodSystem([X], sec, self_contact=False, plastic=True)
+    s.plastic_c = 0.5 * s.vertex_kb_norm(X)
+    x = X + np.random.default_rng(3).normal(0, 0.01, X.shape)
+    asm = s.internal(x, np.zeros((0, 2), int), None)
+    g = asm.grad.ravel()
+    num = np.zeros_like(g)
+    for i in range(g.size):
+        xp, xm = x.ravel().copy(), x.ravel().copy()
+        xp[i] += 1e-7
+        xm[i] -= 1e-7
+        num[i] = (s.internal(xp.reshape(-1, 3), np.zeros((0, 2), int), None, False).energy
+                  - s.internal(xm.reshape(-1, 3), np.zeros((0, 2), int), None, False).energy) / 2e-7
+    assert np.max(np.abs(num - g)) < 1e-6 * np.max(np.abs(g))
+
+
+def test_plastic_springback():
+    """降伏曲率 κ_p を超える円弧（κ）に曲げて離すと、曲率は κ - κ_p に戻る（弾完全塑性）。"""
+    sec = section_from_line(LINE)
+    d = sec.diameter
+    probe = RodSystem([_straight(3, 1.0)], sec, plastic=True)
+    kp = probe.plastic_moment / sec.bending_stiffness
+    kappa = 3.0 * kp
+    n = 61
+    t = np.linspace(0, 1.2 / kappa, n) * kappa            # 円弧（中心角 1.2 rad）
+    X = np.column_stack([np.sin(t), 1 - np.cos(t), 0 * t]) / kappa
+    s = RodSystem([_straight(n, 1.2 / kappa)], sec, self_contact=False, plastic=True)
+    s.update_plastic(X)                                    # 円弧に押し付けた状態で降伏
+    k_set = s.plastic_c / (0.5 * s.tri_lsum)
+    assert np.allclose(k_set[1:-1], kappa - kp, rtol=0.02)
+    fixed = np.zeros((n, 3), bool)
+    fixed[:2] = True
+    fixed[:, 2] = True                                     # 面内
+    r = QuasiStaticSolver(s, fixed, SolveOptions(tol_force=1e-9)).solve(X, X)
+    assert r.converged
+    kv = s.vertex_curvature(r.x)[3:-3]
+    assert np.allclose(kv, kappa - kp, rtol=0.02)
+    assert d > 0

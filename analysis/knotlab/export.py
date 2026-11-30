@@ -71,11 +71,19 @@ def result_json(cid: str, line: Line, extract: dict, breaks: dict[str, Break],
             "breakFrame": br.frame,
         }
     straight = straight_breaks.get("A")
+    loads = [abs(float(f["pullRF1"])) for f in frames]
+    peak = max(loads) if loads else 0.0
+    # 最大荷重のあと 2 割未満まで落ちていれば、結び目がすべって抜けたとみなす
+    slipped = bool(loads) and loads[-1] < 0.2 * peak and loads.index(peak) < len(loads) - 1
+    s_load = None if straight is None else straight.load_n
     return {
         "schema": SCHEMA_VERSION,
         "caseId": cid,
         "straightStrengthN": None if straight is None else straight.load_n,
         "criteria": crit,
+        "peakLoadN": round(peak, 5),
+        "slipped": slipped,
+        "slipEfficiency": (peak / s_load) if (slipped and s_load) else None,
         "frames": out_frames,
         "meta": {
             "youngsMpa": line.material.youngs_mpa,

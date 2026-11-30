@@ -46,8 +46,9 @@ python -m knotlab build --knot clinch --material nylon --gou 2 4 8 --eye eye1
 python -m knotlab.plot --knot clinch --gou 2 --eye eye1 --out runs/clinch.png
 ```
 
-DER の荷重手順（`analysis/knotlab/rod/run.py`）：Cinch（初期形状を無応力として、本線端と端糸に公称強力の 10%）
-→ Settle（締め込み力をかけたまま自然曲率を直線へ戻す）→ Pull（端糸を解放し、本線端を変位制御で引く）。
+DER の荷重手順（`analysis/knotlab/rod/run.py`）：Cinch（初期形状を無応力として、本線端と端糸を +x へ公称強力の 10%）
+→ Set（自然形状を直線とし、締め込んだ形から曲げ塑性のくせを付けて釣り合わせる）→ Pull（端糸を解放し、
+本線端を変位制御で引く。各段でくせを更新）。判定 A/B の曲げは締め込み後からの曲率変化で測る。
 解析後に結び目の行列式とアイとの絡み数（`topology.py`）で、すり抜けが起きていないかを確かめる。
 
 <details><summary>参考：Abaqus 経路（主経路ではない）</summary>
@@ -64,7 +65,8 @@ python -m knotlab result <case>
 ### モデルの前提（DER）
 
 - 単位系 mm / N / tonne / s。糸は節点位置だけを自由度とする離散弾性ロッド（ねじりなし）、アイは剛体トーラス
-- 軸方向は二直線の非線形弾性（除荷で塑性ひずみは残らない）、曲げは線形弾性、糸の自然形状は直線
+- 軸方向は二直線の非線形弾性（除荷で塑性ひずみは残らない）。曲げは弾完全塑性（全塑性モーメント σy d³/6 で
+  自然曲率＝くせを更新）。糸の自然形状は直線
 - 接触はペナルティ（k = 50·EA/d）、摩擦は正則化クーロン（すべり 0.01 mm 以下は付着扱い）
 - 物性・摩擦係数は仕様書の仮値。破断は要素削除せず後処理で判定（判定基準の扱いは CLAUDE.md の課題を参照）
 

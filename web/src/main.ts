@@ -170,6 +170,11 @@ async function main(): Promise<void> {
       scene.setMarker(be != null && reached ? shape[Math.min(be + 1, shape.length - 1)] : null);
       $("frame-label").textContent = `${fr.loadN.toFixed(2)} N`;
       if (result.straightStrengthN) facts.push(["直線強度（解析）", `${result.straightStrengthN.toFixed(2)} N`]);
+      if (result.peakLoadN != null) facts.push(["最大荷重", `${result.peakLoadN.toFixed(2)} N`]);
+      if (result.slipped) {
+        const se = result.slipEfficiency;
+        facts.push(["すべり", se == null ? "最大荷重のあと抜けた" : `抜けた（直線強度比 ${(se * 100).toFixed(1)}%）`]);
+      }
     }
     $("facts").replaceChildren(
       ...facts.flatMap(([k, v]) => {

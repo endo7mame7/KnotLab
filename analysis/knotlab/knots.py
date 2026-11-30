@@ -104,7 +104,7 @@ def clinch(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
     pts = _finish(ctrl, line)
     geo = KnotGeometry(
         "clinch", pts, d, eye, standing_end=0, tag_end=len(pts) - 1,
-        tag_pull_dir=(0.0, 0.0, 1.0),
+        tag_pull_dir=(1.0, 0.0, 0.0),  # 端糸は本線と同じ向き（+x）に引いて締める
         notes={"turns": turns, "wrapRadius": a, "pitch": pitch},
     )
     return geo

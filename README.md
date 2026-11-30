@@ -13,7 +13,7 @@ analysis/                 解析側（Python）
   knotlab/
     lines.py              糸・アイの諸元（号数→線径、公称強力、物性の仮値）
     curve.py              中心線の補間・再サンプリング・食い込みチェック
-    knots.py              ノットの初期形状（いまはクリンチと直線引張）
+    knots.py              ノットの初期形状（クリンチ・改良クリンチ・ユニ・直線引張）
     topology.py           結び方の検査（結び目の行列式・アイとの絡み数）
     plot.py               中心線の3方向図（matplotlib）
     abaqus_inp.py         （参考）Abaqus/Explicit 梁モデルの入力ファイル生成

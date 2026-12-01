@@ -7,6 +7,10 @@ C. 相当応力       : Mises ≥ σu                                    （ソ�
 DER（rod/run.py）の出力では、SK1 は締め込み後からの曲率の大きさの変化、SM1 = min(EI·SK1, M_p)。
 巻き付き部の曲率半径は ≈ 線径なので、曲率そのもので判定すると締め込んだだけで「破断」になるため。
 
+判定は**荷重経路上の要素**だけで見る（ユーザー了承）：軸力 SF1 がその時点の引張荷重の LOAD_PATH_RATIO
+（50%）以上の要素。荷重をほとんど受けない端糸などが曲げ直されても、仕掛けとしては切れないため。
+パロマーの二つ折り部のように2本で荷重を分け合う所は、それぞれ約 50% を受けるので荷重経路に入る。
+
 各基準について「最初にどこかの要素が 1 に達したときの引張荷重」を破断荷重とし、
 その要素を破断位置とする。フレーム間は線形補間。
 """
@@ -28,13 +32,25 @@ class Break:
     frame: float | None           # 補間したフレーム位置（小数）
 
 
-def utilization_a(fr: dict, line: Line) -> np.ndarray:
+LOAD_PATH_RATIO = 0.5
+
+
+def load_path_mask(fr: dict, ratio: float = LOAD_PATH_RATIO) -> np.ndarray:
+    """荷重経路上の要素（軸力 ≥ ratio × 引張荷重）。引張荷重が 0 のフレームは全要素を対象にする。"""
+    sf = np.asarray(fr["SF1"], float)
+    load = abs(float(fr.get("pullRF1", 0.0)))
+    if load <= 0:
+        return np.ones_like(sf, bool)
+    return sf >= ratio * load
+
+
+def _raw_utilization_a(fr: dict, line: Line) -> np.ndarray:
     se1 = np.asarray(fr["SE1"])
     kappa = np.hypot(np.asarray(fr["SK1"]), np.asarray(fr["SK2"]))
     return (se1 + kappa * line.diameter / 2) / line.material.failure_strain
 
 
-def utilization_b(fr: dict, line: Line) -> np.ndarray:
+def _raw_utilization_b(fr: dict, line: Line) -> np.ndarray:
     d = line.diameter
     area = math.pi * d ** 2 / 4
     inertia = math.pi * d ** 4 / 64
@@ -42,6 +58,16 @@ def utilization_b(fr: dict, line: Line) -> np.ndarray:
     n = np.asarray(fr["SF1"])
     m = np.hypot(np.asarray(fr["SM1"]), np.asarray(fr["SM2"]))
     return n / (su * area) + m * (d / 2) / inertia / su
+
+
+def utilization_a(fr: dict, line: Line) -> np.ndarray:
+    """判定 A の利用率（荷重経路外の要素は 0）。"""
+    return np.where(load_path_mask(fr), _raw_utilization_a(fr, line), 0.0)
+
+
+def utilization_b(fr: dict, line: Line) -> np.ndarray:
+    """判定 B の利用率（荷重経路外の要素は 0）。"""
+    return np.where(load_path_mask(fr), _raw_utilization_b(fr, line), 0.0)
 
 
 CRITERIA = {"A": utilization_a, "B": utilization_b}

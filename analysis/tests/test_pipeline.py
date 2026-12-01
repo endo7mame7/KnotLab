@@ -105,3 +105,12 @@ def test_tensile_strength_from_nominal_strength():
     line = make_line("nylon", 2)
     assert line.nominal_strength_n == pytest.approx(2 * 1.814 * 9.80665)
     assert 700 < line.tensile_strength_mpa < 900
+
+
+def test_criteria_ignore_elements_off_the_load_path():
+    """荷重をほとんど受けない要素（端糸など）は、曲げが大きくても判定に入らない。"""
+    line = make_line("nylon", 2)
+    fr = {"SE1": [0.05, 0.0], "SK1": [0.0, 3.0], "SK2": [0.0, 0.0],
+          "SF1": [10.0, 0.1], "SM1": [0.0, 1.0], "SM2": [0.0, 0.0], "pullRF1": 10.0}
+    assert utilization_a(fr, line)[1] == 0.0 and utilization_b(fr, line)[1] == 0.0
+    assert utilization_a(fr, line)[0] > 0

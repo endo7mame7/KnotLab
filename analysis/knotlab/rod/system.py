@@ -473,7 +473,8 @@ class RodSystem:
         self.plastic_c = new
         return dmax
 
-    def edge_fields(self, x: np.ndarray, kappa_ref: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    def edge_fields(self, x: np.ndarray, kappa_ref: np.ndarray | None = None,
+                    elastic: bool = False) -> dict[str, np.ndarray]:
         """要素（エッジ）ごとの SE1・SF1・SK1・SK2・SM1・SM2（extract.json と同じ意味）。
 
         曲率は頂点で κ = |κb| / (½(L0_{i-1}+L0_i)) とし、エッジ両端の頂点の平均を要素値にする。
@@ -481,11 +482,13 @@ class RodSystem:
         （判定 A/B は hypot(SK1,SK2) しか使わないので結果は同じ）。
         kappa_ref（頂点ごとの曲率 [1/mm]、長さ n_nodes）を与えると、SK1 = |κ - κ_ref| の要素平均
         （基準状態からの曲率の大きさの変化）とし、SM1 = min(EI·SK1, M_p)（全塑性モーメントで頭打ち）とする。
+        elastic=True なら曲率は弾性曲率（曲率の大きさ − くせ）で測る。引張中に塑性で曲がっていく分は
+        くせの更新に入るので判定には数えない（ユーザー了承の案2）。kappa_ref も弾性曲率で渡すこと。
         """
         e = x[self.edge_b] - x[self.edge_a]
         eps = np.linalg.norm(e, axis=1) / self.L0 - 1.0
         nf, _ = self.section.axial.force(eps)
-        kv = self.vertex_curvature(x)
+        kv = self.vertex_curvature(x, elastic)
         if kappa_ref is not None:
             kv = np.abs(kv - kappa_ref)
         kappa = 0.5 * (kv[self.edge_a] + kv[self.edge_b])
@@ -494,9 +497,12 @@ class RodSystem:
         z = np.zeros_like(eps)
         return {"SE1": eps, "SF1": nf, "SK1": kappa, "SK2": z, "SM1": m, "SM2": z}
 
-    def vertex_curvature(self, x: np.ndarray) -> np.ndarray:
-        """節点ごとの曲率 [1/mm]（端は 0）。"""
+    def vertex_curvature(self, x: np.ndarray, elastic: bool = False) -> np.ndarray:
+        """節点ごとの曲率 [1/mm]（端は 0）。elastic=True なら弾性曲率 = 曲率の大きさ − くせ（塑性で残った分）。"""
         kv = np.zeros(self.n_nodes)
         if len(self.tri):
-            kv[self.tri[:, 1]] = self.vertex_kb_norm(x) / (0.5 * self.tri_lsum)
+            kn = self.vertex_kb_norm(x)
+            if elastic and self.plastic:
+                kn = kn - self.plastic_c
+            kv[self.tri[:, 1]] = kn / (0.5 * self.tri_lsum)
         return kv

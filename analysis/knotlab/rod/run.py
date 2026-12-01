@@ -12,7 +12,8 @@
   Step Pull   : 端糸は解放（力 0）。本線端を締め込み後の位置から +x へ変位制御で引く。各段でくせを更新
 本線端の先には「その先も続く本線」を表す半無限の剛体円柱を置き、ループが本線の端から抜けないようにする。
 
-判定に渡す曲率 SK1 は締め込み後（Set 終了時）からの曲率の大きさの変化、SM1 = min(EI·SK1, M_p)。
+判定に渡す曲率 SK1 は締め込み後（Set 終了時）からの弾性曲率（曲率の大きさ − くせ）の変化、
+SM1 = min(EI·SK1, M_p)。引張中に塑性で曲がっていく分はくせに入るので数えない。
 巻き付き部の曲率半径は ≈ 線径なので、曲率そのもので判定すると締め込んだだけで「破断」になるため。
 直線引張（アイなし）は、端糸側の端を全固定して本線端を引く（Cinch なし）。
 
@@ -77,7 +78,7 @@ def _track_continuation(s: RodSystem, x: np.ndarray, pull: int) -> None:
 
 def _frame(s: RodSystem, x: np.ndarray, X0: np.ndarray, pull: int, reac: np.ndarray, t: float,
            kappa_ref: np.ndarray | None = None) -> dict:
-    f = s.edge_fields(x, kappa_ref)
+    f = s.edge_fields(x, kappa_ref, elastic=True)
     row = {k: v.tolist() for k, v in f.items()}
     row.update(time=t, pullU1=float(x[pull, 0] - X0[pull, 0]), pullRF1=float(reac[pull, 0]),
                U=(x - X0).tolist())
@@ -166,7 +167,8 @@ def solve_case(geo: KnotGeometry, line: Line, settings: RunSettings | None = Non
     reac0 = np.zeros_like(x)
     if knot:
         reac0[pull, 0] = fc          # 締め込み後は本線端に締め込み力がかかって釣り合っている
-    kappa_ref = s.vertex_curvature(x)   # 判定の曲率は締め込み後からの変化で測る
+    # 判定の曲率は締め込み後からの弾性曲率（曲率 − くせ）の変化で測る（塑性で曲がる分は数えない）
+    kappa_ref = s.vertex_curvature(x, elastic=True)
     frames = [_frame(s, x, X0, pull, reac0, 0.0, kappa_ref)]
     nsteps = int(round(st.pull_max / st.pull_step))
     du = st.pull_step * length

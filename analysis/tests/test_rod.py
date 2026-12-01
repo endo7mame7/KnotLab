@@ -228,3 +228,19 @@ def test_plastic_springback():
     kv = s.vertex_curvature(r.x)[3:-3]
     assert np.allclose(kv, kappa - kp, rtol=0.02)
     assert d > 0
+
+
+def test_elastic_curvature_excludes_plastic_set():
+    """弾性曲率 = 曲率 − くせ。降伏を超えて曲げると、弾性曲率は降伏曲率 κ_p で頭打ちになる。"""
+    sec = section_from_line(LINE)
+    n = 41
+    kp = RodSystem([_straight(3, 1.0)], sec, plastic=True).plastic_moment / sec.bending_stiffness
+    kappa = 4.0 * kp
+    s = RodSystem([_straight(n, 1.0 / kappa)], sec, self_contact=False, plastic=True)
+    t = np.linspace(0, 1.0, n)
+    X = np.column_stack([np.sin(t), 1 - np.cos(t), 0 * t]) / kappa
+    s.update_plastic(X)
+    ke = s.vertex_curvature(X, elastic=True)[2:-2]
+    assert np.allclose(ke, kp, rtol=0.02)
+    f = s.edge_fields(X, np.zeros(n), elastic=True)
+    assert np.all(f["SM1"] <= s.plastic_moment * (1 + 1e-9))

@@ -204,7 +204,8 @@ def uni(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
         "uni", pts, d, eye, standing_end=0, tag_end=len(pts) - 1,
         tag_pull_dir=(1.0, 0.0, 0.0),
         # ユニは端糸を強く引いて巻きを締めてから本線で滑らせる。端糸が弱いと巻きが締まらず抜ける
-        notes={"turns": turns, "wrapRadius": a, "pitch": pitch, "tagStart": tag_start, "tagHoldRatio": 1.0},
+        notes={"turns": turns, "wrapRadius": a, "pitch": pitch, "tagStart": tag_start, "tagHoldRatio": 1.0,
+               "cinchMode": "wrap_then_slide"},  # 巻きを締めてから滑らせる
     )
 
 

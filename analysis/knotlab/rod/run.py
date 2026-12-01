@@ -6,6 +6,8 @@
   Step Cinch  : 本線端 +x に 公称強力 × cinch_ratio、端糸先端（tag_pull_dir 方向）にその tag_hold_ratio 倍を
                 力制御で与える（本線を引き、端糸は軽く持つ。実際の締め方）。
                 このとき自然曲率は初期形状の曲率（Abaqus の B31 と同じく初期形状が無応力）
+                ノットごとに notes["cinchMode"] = "wrap_then_slide" なら2段にする（ユニ）：
+                まず本線端を固定して端糸を引き巻きを締め、次に端糸を引いたまま本線を引いてアイまで滑らせる。
   Step Set    : 糸の自然形状は直線とし、締め込んだ形の曲率から曲げ塑性のくせを付ける
                 （直線から単調に曲げたとみなし、c_p = max(|κ| - κ_p, 0)。弾完全塑性）。
                 締め込み力をかけたまま釣り合わせ、くせの更新が収まるまでくり返す
@@ -132,13 +134,38 @@ def solve_case(geo: KnotGeometry, line: Line, settings: RunSettings | None = Non
             log(f"  resumed from {st.checkpoint}")
     if knot and not resumed:
         s.rest_scale = 1.0
-        for k in range(1, st.cinch_steps + 1):
-            fk = f * (k / st.cinch_steps)
-            _track_continuation(s, x, pull)
-            r = run(X0, fk)
-            stats["cinchSteps"] += 1
-            log(f"  cinch {k}/{st.cinch_steps}: F={fc * k / st.cinch_steps:.3f} N, it={r.iterations}, "
-                f"res={r.residual:.1e}, {time.time() - t0:.0f}s")
+        mode = geo.notes.get("cinchMode", "simultaneous")
+        if mode == "wrap_then_slide":
+            # 1段目：本線端を固定し、端糸だけを引いて巻きを締める（ユニの実際の締め方）
+            base_sol = sol
+            hold1 = fixed.copy()
+            hold1[pull] = True
+            sol = QuasiStaticSolver(s, hold1, opts)
+            for k in range(1, st.cinch_steps + 1):
+                fk = np.zeros_like(X0)
+                fk[tag] = f[tag] * (k / st.cinch_steps)
+                r = run(X0, fk)
+                stats["cinchSteps"] += 1
+                log(f"  wrap {k}/{st.cinch_steps}: tag F={np.linalg.norm(fk[tag]):.3f} N, it={r.iterations}, "
+                    f"res={r.residual:.1e}, {time.time() - t0:.0f}s")
+            # 2段目：端糸は引いたまま、本線を引いて結び目をアイまで滑らせる
+            sol = base_sol
+            for k in range(1, st.cinch_steps + 1):
+                fk = f.copy()
+                fk[pull, 0] = fc * (k / st.cinch_steps)
+                _track_continuation(s, x, pull)
+                r = run(X0, fk)
+                stats["cinchSteps"] += 1
+                log(f"  slide {k}/{st.cinch_steps}: F={fc * k / st.cinch_steps:.3f} N, it={r.iterations}, "
+                    f"res={r.residual:.1e}, {time.time() - t0:.0f}s")
+        else:
+            for k in range(1, st.cinch_steps + 1):
+                fk = f * (k / st.cinch_steps)
+                _track_continuation(s, x, pull)
+                r = run(X0, fk)
+                stats["cinchSteps"] += 1
+                log(f"  cinch {k}/{st.cinch_steps}: F={fc * k / st.cinch_steps:.3f} N, it={r.iterations}, "
+                    f"res={r.residual:.1e}, {time.time() - t0:.0f}s")
         # ---- Set（直線を自然形状とし、締め込んだ形から曲げ塑性のくせを付けて釣り合わせる）
         s.rest_scale = 0.0
         s.plastic = True

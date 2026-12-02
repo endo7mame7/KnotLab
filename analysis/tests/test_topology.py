@@ -79,3 +79,10 @@ def test_palomar_fingerprint(gou):
     assert knot_determinant(half) == 3
     link, passes = eye_linking(p, geo.eye.ring_radius)
     assert abs(link) == 1 and passes == 3
+
+
+def test_eye_linking_ignores_tag_pointing_at_ring():
+    """アイから外れた糸の端がリングの方を向いていても、掛かっているとは数えない。"""
+    t = np.linspace(0, 1, 50)
+    p = np.stack([30 - 25 * t, 0.5 + 0 * t, 0 * t], axis=1)   # x=30 → 5、端は -x 向き（円板の方）
+    assert eye_linking(p, 2.0) == (0, 0)

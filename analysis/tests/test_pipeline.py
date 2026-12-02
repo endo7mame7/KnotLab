@@ -114,3 +114,21 @@ def test_criteria_ignore_elements_off_the_load_path():
           "SF1": [10.0, 0.1], "SM1": [0.0, 1.0], "SM2": [0.0, 0.0], "pullRF1": 10.0}
     assert utilization_a(fr, line)[1] == 0.0 and utilization_b(fr, line)[1] == 0.0
     assert utilization_a(fr, line)[0] > 0
+
+
+def test_plastic_interaction_end_points():
+    """全塑性の相互作用：純引張は n、純曲げは m、曲げ降伏（m = σy/σu = 0.5）では n ≈ 0.724 で破断。"""
+    from knotlab.criteria import plastic_interaction_utilization as u
+    assert u(np.array([0.8]), np.array([0.0]))[0] == pytest.approx(0.8, rel=1e-6)
+    assert u(np.array([0.0]), np.array([0.6]))[0] == pytest.approx(0.6, rel=1e-6)
+    th = 0.6550   # cos³θ = 0.5
+    n_b = (2 * th + np.sin(2 * th)) / np.pi
+    assert u(np.array([n_b]), np.array([0.5]))[0] == pytest.approx(1.0, abs=2e-3)
+
+
+def test_criterion_b_matches_straight_tension():
+    line = make_line("nylon", 2)
+    fr = {"SE1": [0.1], "SK1": [0.0], "SK2": [0.0], "SF1": [0.5 * line.nominal_strength_n],
+          "SM1": [0.0], "SM2": [0.0]}
+    assert utilization_b(fr, line)[0] == pytest.approx(0.5 * line.nominal_strength_n
+                                                       / (line.tensile_strength_mpa * line.area), rel=1e-6)

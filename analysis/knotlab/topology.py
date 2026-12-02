@@ -126,8 +126,19 @@ def knot_determinant(points: np.ndarray, trials: int = 5, seed: int = 0) -> int:
 
 
 def eye_linking(points: np.ndarray, ring_radius: float) -> tuple[int, int]:
-    """(絡み数, 円板の通過回数)。アイは x=0 面・中心原点・半径 ring_radius の円。"""
-    P = close_curve(points)
+    """(絡み数, 円板の通過回数)。アイは x=0 面・中心原点・半径 ring_radius の円。
+
+    両端は接線方向ではなく +x 方向（本線の引張方向）へ延ばしてから遠くで閉じる。接線方向に延ばすと、
+    アイから外れた端糸の先端がたまたまリングの方を向いていたとき、延長線が円板を通って
+    「掛かっている」と誤判定するため（ユニで実際に起きた）。
+    """
+    p = np.asarray(points, float)
+    size = float(np.max(np.ptp(p, axis=0))) or 1.0
+    xf = p[:, 0].max() + 10.0 * size
+    far = 10.0 * size + ring_radius
+    a = [xf, p[0, 1], p[0, 2]]
+    b = [xf, p[-1, 1], p[-1, 2]]
+    P = np.vstack([[[xf, far, far]], [a], p, [b]])
     A, B = P, np.roll(P, -1, axis=0)
     cross = (A[:, 0] == 0) | (np.sign(A[:, 0]) != np.sign(B[:, 0]))
     cross &= A[:, 0] != B[:, 0]

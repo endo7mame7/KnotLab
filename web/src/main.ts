@@ -174,10 +174,16 @@ async function main(): Promise<void> {
       scene.setMarker(be != null && reached ? shape[Math.min(be + 1, shape.length - 1)] : null);
       $("frame-label").textContent = `${fr.loadN.toFixed(2)} N`;
       if (result.straightStrengthN) facts.push(["直線強度（解析）", `${result.straightStrengthN.toFixed(2)} N`]);
-      if (result.peakLoadN != null) facts.push(["最大荷重", `${result.peakLoadN.toFixed(2)} N`]);
+      // 最大荷重は判定で破断したあとも上がる（要素を消さない）ので、強度としてはすべり抜けのときだけ出す
       if (result.slipped) {
         const se = result.slipEfficiency;
-        facts.push(["すべり", se == null ? "最大荷重のあと抜けた" : `抜けた（直線強度比 ${(se * 100).toFixed(1)}%）`]);
+        const brokeFirst = crit?.breakLoadN != null && result.peakLoadN != null && crit.breakLoadN < result.peakLoadN;
+        facts.push([
+          "すべり",
+          brokeFirst
+            ? "この基準では破断が先（そのあと抜けた）"
+            : `抜けた（最大荷重 ${result.peakLoadN?.toFixed(2)} N${se == null ? "" : `、直線強度比 ${(se * 100).toFixed(1)}%`}）`,
+        ]);
       }
     }
     $("facts").replaceChildren(

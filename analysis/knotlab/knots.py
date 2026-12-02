@@ -141,7 +141,8 @@ def improved_clinch(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
     )
 
 
-def uni(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
+def uni(line: Line, eye: Eye, turns: int = 5, sep_f: float = 1.2, wrap_f: float = 1.15, pitch_f: float = 1.4,
+        xc_f: float = 4.0, xa_f: float = 2.0) -> KnotGeometry:
     """ユニノット（アイ側。緩めた初期形状）。
 
     1. 本線：y = y_s を -x へ進み、リングの穴を通ってアイ線材に巻き付き、折り返す
@@ -158,14 +159,16 @@ def uni(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
     gap = 1.0 * d
     rho = rw + d / 2 + gap
     y_s, y_t = R - rho, R + rho
-    sep = 1.3 * d                         # ダブルラインの中心間隔
+    # コイルはダブルラインに密着させ、結び目はアイの近くに置く（締め込みでコイルを締めると
+    # 端糸ごと +x へ引きずられ、緩いまま 8〜10 mm 離れた所で止まったため。形状側で締まった状態を作る）
+    sep = sep_f * d                        # ダブルラインの中心間隔（ほぼ接触）
     y_r = y_s + sep                       # 端糸の戻り（ダブルラインの上側）
     y_a = y_s + sep / 2                   # ダブルラインの軸
-    a = sep / 2 + 1.4 * d                 # 巻き付き半径（ダブルラインの軸まわり）
-    pitch = 2.2 * d
+    a = sep / 2 + wrap_f * d                # 巻き付き半径（芯の2本とほぼ接触）
+    pitch = pitch_f * d                      # 隣の巻きとほぼ接触
     h = a + 1.6 * d                       # 輪の上辺の高さ（z）
-    x_c = rw + 4.0 * d                    # 端糸がダブルラインの高さに降りきる x
-    x_a = x_c + 3.0 * d                   # 巻き付き開始
+    x_c = rw + xc_f * d                    # 端糸がダブルラインの高さに降りきる x
+    x_a = x_c + xa_f * d                   # 巻き付き開始
     total = 2 * math.pi * turns + 0.5 * math.pi
     x_b = x_a + pitch * total / (2 * math.pi)
     x_curl = x_b + 3.0 * d                # 巻き上げる位置
@@ -204,7 +207,7 @@ def uni(line: Line, eye: Eye, turns: int = 5) -> KnotGeometry:
         "uni", pts, d, eye, standing_end=0, tag_end=len(pts) - 1,
         tag_pull_dir=(1.0, 0.0, 0.0),
         # ユニは端糸を強く引いて巻きを締めてから本線で滑らせる。端糸が弱いと巻きが締まらず抜ける
-        notes={"turns": turns, "wrapRadius": a, "pitch": pitch, "tagStart": tag_start, "tagHoldRatio": 1.0,
+        notes={"turns": turns, "wrapRadius": a, "pitch": pitch, "tagStart": tag_start, "tagHoldRatio": 0.2, "wrapRatio": 1.0,
                "cinchMode": "wrap_then_slide"},  # 巻きを締めてから滑らせる
     )
 

@@ -244,3 +244,46 @@ def test_elastic_curvature_excludes_plastic_set():
     assert np.allclose(ke, kp, rtol=0.02)
     f = s.edge_fields(X, np.zeros(n), elastic=True)
     assert np.all(f["SM1"] <= s.plastic_moment * (1 + 1e-9))
+
+
+def _rod_capstan(hf: float, mu: float = 0.2, theta: float = math.pi, t1: float = 5.0) -> float:
+    """同径の固定ロッドに巻いた糸のキャプスタン（曲げ剛性 1/100）。全すべり時の T2/T1 を返す。"""
+    sec = section_from_line(LINE, elastic_only=True)
+    d = sec.diameter
+    h = hf * d
+    rl = d
+    leg = 6 * d
+    nl = int(round(leg / h))
+    leg_a = np.column_stack([np.linspace(-leg, 0, nl + 1)[:-1], np.full(nl, rl), np.zeros(nl)])
+    th = np.linspace(np.pi / 2, np.pi / 2 - theta, int(round(rl * theta / h)) + 1)
+    arc = np.column_stack([rl * np.cos(th), rl * np.sin(th), np.zeros_like(th)])
+    tan = np.array([np.sin(th[-1]), -np.cos(th[-1]), 0.0])
+    leg_b = arc[-1] + np.outer(np.arange(1, nl + 1) * h, tan)
+    X = np.vstack([leg_a, arc, leg_b])
+    n = len(X)
+    nz = int(round(8 * d / h)) + 1
+    Z = np.column_stack([np.zeros(nz), np.zeros(nz), np.linspace(-4 * d, 4 * d, nz)])
+    s = RodSystem([X, Z], sec, friction=0.0, bend_scale=0.01)
+    fixed = np.zeros((s.n_nodes, 3), bool)
+    fixed[n - 1] = True
+    fixed[:n, 2] = True
+    fixed[n:] = True
+    sol = QuasiStaticSolver(s, fixed)
+    f = np.zeros_like(s.X0)
+    f[0, 0] = -t1
+    x = sol.solve(s.X0, s.X0, f).x
+    s.friction = mu
+    for k in range(1, 13):
+        pres = s.X0.copy()
+        pres[n - 1] += tan * 0.1 * d * k
+        r = sol.solve(x, pres, f)
+        assert r.converged
+        x = r.x
+    return float(np.linalg.norm(r.reaction[n - 1]) / t1)
+
+
+def test_rod_on_rod_capstan_is_mesh_independent():
+    """ロッド同士の摩擦接触が要素長に依存しない（0.25d と 0.13d で T2/T1 の差 1% 以内、e^(μθ) と 2% 以内）。"""
+    coarse, fine = _rod_capstan(0.25), _rod_capstan(0.13)
+    assert fine == pytest.approx(coarse, rel=0.01)
+    assert fine == pytest.approx(math.exp(0.2 * math.pi), rel=0.02)

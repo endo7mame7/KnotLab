@@ -118,8 +118,18 @@ class QuasiStaticSolver:
             mv = float(np.max(np.linalg.norm(dx, axis=1)))
             alpha = min(1.0, self.max_move / mv) if mv > 0 else 1.0
             slope = float(p @ gf)
+            d0 = sys._edge_geometry(x, pairs)[3] if len(pairs) else None
             for _ in range(30):
                 xt = x + alpha * dx
+                # すり抜け防止：中心線距離が線径の半分を切る（かつ縮む）ペアが出る試行点は受け付けない。
+                # ペナルティ接触は障壁ではないので、大きく引いた状態ではエネルギーが下がる向きに
+                # 糸が糸を通り抜けうる。1 回の更新の相対移動は 2·max_move = 線径の半分以下なので、
+                # 両端で距離が線径の半分以上あれば途中で中心線が交わることはない
+                if d0 is not None:
+                    dt = sys._edge_geometry(xt, pairs)[3]
+                    if np.any((dt < 0.5 * sys.section.diameter) & (dt < d0)):
+                        alpha *= 0.3
+                        continue
                 et = self._objective(xt, x_n, pairs, lag, f_ext, False)[0]
                 if et <= e + 1e-4 * alpha * slope:
                     break
